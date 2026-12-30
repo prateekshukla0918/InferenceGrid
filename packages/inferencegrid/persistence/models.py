@@ -7,6 +7,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Text,
     UniqueConstraint,
@@ -47,6 +48,11 @@ class User(Timestamped, Base):
 class Workflow(Timestamped, Base):
     __tablename__ = "workflows"
     __table_args__ = (
+        UniqueConstraint("owner_id", "id", name="uq_workflow_owner_id"),
+        CheckConstraint(
+            "context_revision >= 0 AND jsonb_typeof(context)='object' AND octet_length(context::text)<=131072",
+            name="ck_workflow_context",
+        ),
         UniqueConstraint("owner_id", "create_key", name="uq_workflow_create"),
         CheckConstraint("state = 'CREATED'", name="ck_draft_state"),
         CheckConstraint("length(btrim(name)) BETWEEN 1 AND 100", name="ck_draft_name"),
@@ -77,6 +83,9 @@ class Workflow(Timestamped, Base):
     event_seq: Mapped[int] = mapped_column(BigInteger, server_default="1")
     create_key: Mapped[str] = mapped_column(Text)
     create_digest: Mapped[str] = mapped_column(Text)
+    context: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    context_revision: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    collaboration: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 class ExecutionEvent(Timestamped, Base):
@@ -88,6 +97,7 @@ class ExecutionEvent(Timestamped, Base):
     seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     kind: Mapped[str] = mapped_column(Text)
     correlation_id: Mapped[UUID]
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
 
 
 class AgentDefinition(Timestamped, Base):
@@ -139,3 +149,47 @@ class AgentCapability(Base):
     capability: Mapped[str] = mapped_column(Text, primary_key=True)
     version: Mapped[int] = mapped_column(primary_key=True)
     constraints: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class AgentMessage(Timestamped, Base):
+    __tablename__ = "agent_messages"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "workflow_id"], ["workflows.owner_id", "workflows.id"], ondelete="CASCADE"
+        ),
+        ForeignKeyConstraint(
+            ["owner_id", "sender_agent_id"], ["agent_definitions.owner_id", "agent_definitions.id"]
+        ),
+        ForeignKeyConstraint(
+            ["owner_id", "recipient_agent_id"],
+            ["agent_definitions.owner_id", "agent_definitions.id"],
+        ),
+        UniqueConstraint("workflow_id", "message_id", name="uq_workflow_message"),
+        UniqueConstraint("workflow_id", "task_id", "message_type", name="uq_interaction_step"),
+        UniqueConstraint("workflow_id", "seq", name="uq_message_sequence"),
+        ForeignKeyConstraint(
+            ["workflow_id", "causation_id"],
+            ["agent_messages.workflow_id", "agent_messages.message_id"],
+        ),
+        CheckConstraint(
+            "deadline > created_at AND protocol_version='1.0' AND seq > 0", name="ck_envelope"
+        ),
+        Index("ix_agent_correlation", "workflow_id", "correlation_id", "seq"),
+    )
+    message_id: Mapped[UUID] = mapped_column(primary_key=True)
+    workflow_id: Mapped[UUID]
+    owner_id: Mapped[UUID]
+    task_id: Mapped[UUID]
+    sender_agent_id: Mapped[UUID]
+    recipient_agent_id: Mapped[UUID]
+    message_type: Mapped[str] = mapped_column(Text)
+    protocol_version: Mapped[str] = mapped_column(Text)
+    seq: Mapped[int] = mapped_column(BigInteger)
+    correlation_id: Mapped[UUID]
+    causation_id: Mapped[UUID | None]
+    deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    digest: Mapped[str] = mapped_column(Text)

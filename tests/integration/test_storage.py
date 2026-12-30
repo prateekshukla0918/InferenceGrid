@@ -86,3 +86,43 @@ async def test_foreign_key_and_phase_state_constraints(
         assert exc.value.orig.sqlstate == code
     finally:
         await engine.dispose()
+
+
+def upgrade_populated_phase_one(connection: Connection) -> None:
+    assert connection.scalar(text("SELECT current_database()")) == "inferencegrid_test"
+    schema = f"preservation_{uuid4().hex}"
+    connection.execute(text(f"CREATE SCHEMA {schema}"))
+    connection.execute(text(f"SET LOCAL search_path TO {schema}"))
+    config = Config(str(Path(__file__).parents[2] / "alembic.ini"))
+    config.attributes["connection"] = connection
+    command.upgrade(config, "0001")
+    owner, draft = uuid4(), uuid4()
+    connection.execute(
+        text(
+            "INSERT INTO users(id,email_normalized,password_hash,session_epoch) VALUES (:owner,'fixture@example.org','unused',7)"
+        ),
+        {"owner": owner},
+    )
+    connection.execute(
+        text("""INSERT INTO workflows(id,owner_id,name,state,definition,limits,
+        provider_mode,failure_policy,create_key,create_digest) VALUES
+        (:draft,:owner,'original','CREATED','{}','{}','test','fail_fast','initial',repeat('a',64))"""),
+        {"owner": owner, "draft": draft},
+    )
+    command.upgrade(config, "head")
+    assert connection.execute(
+        text("""SELECT u.id,u.session_epoch,w.id,w.name,w.context,w.context_revision,w.collaboration
+        FROM users u JOIN workflows w ON w.owner_id=u.id""")
+    ).one() == (owner, 7, draft, "original", {}, 0, None)
+    command.downgrade(config, "0001")
+    assert connection.scalar(text("SELECT id FROM workflows")) == draft
+
+
+async def test_upgrade_preserves_phase_one_data(settings: Settings) -> None:
+    engine = make_engine(settings)
+    try:
+        async with engine.connect() as connection:
+            await connection.run_sync(upgrade_populated_phase_one)
+            await connection.rollback()
+    finally:
+        await engine.dispose()

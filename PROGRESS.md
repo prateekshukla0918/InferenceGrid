@@ -2,6 +2,8 @@
 
 ## Phase 0 · Architecture and project initialization
 
+**Complete.** The design and project foundation are published on `main`. Phase 1 is awaiting explicit instruction. No runtime implementation has begun.
+
 Assessment date — 30 December 2026, Asia/Kolkata. The workspace contained no checkout. The requested GitHub remote advertised no branches or prior commits. Cloning into the empty directory established `main` and `origin` at [prateekshukla0918/InferenceGrid](https://github.com/prateekshukla0918/InferenceGrid). No existing files or history were replaced.
 
 ### Completed work
@@ -43,6 +45,21 @@ The following checks ran against the Phase 0 documents on 30 December 2026. They
 | Resource fit | Design review passed for the inspected 8 GiB target with native services, one worker slot, one shared local inference slot, finite inputs and a model-free fixture path. Real peak memory and model fit remain unmeasured. |
 | Git and sensitive data | Reviewed the 36 intended files. No sensitive filenames or common credential patterns detected. Credential fields in `.env.example` are blank. Eight ignore probes passed. Staged whitespace checks passed on the design commits. Pattern checks cannot rule out every possible secret. |
 | Runtime and measurements | Not run. All three demonstration scenarios and all five benchmark comparisons are pending. |
+
+### Git publication record
+
+The initial non-force push created `origin/main`. On 30 December 2026, `git ls-remote --symref origin HEAD refs/heads/main` returned `aab0f0cc4ae2632d72d518755d9fa80a7f5f4174` for both HEAD and the branch. This matched the local commit and tracking ref. The working tree was clean. The following commits comprise that verified foundation, oldest first.
+
+- `be98955` — Monorepo structure, ignore rules and configuration template
+- `7293ade` — Requirements, architecture, decisions and interview guide
+- `18f1cb9` — Agent protocol and lifecycle
+- `695f7ff` — PostgreSQL schema and API contracts
+- `a5213f6` — Inference strategy and security boundaries
+- `c943e12` — Demonstration and benchmark protocol
+- `69c1de6` — Cross-contract accounting and recovery refinements
+- `aab0f0c` — Roadmap, standards, repository guide and verification
+
+This follow-up records that publication. Retrieve the receipt commit with `git log -1 --format=%H -- PROGRESS.md`. Use `git rev-parse HEAD` and `git ls-remote origin refs/heads/main` to compare the current tips. The full foundation passed `git log --check`, `git fsck --full` and a credential-pattern review of every historical blob and commit message. No Phase 0 blocker remains.
 
 ### Pending work and exact next steps
 

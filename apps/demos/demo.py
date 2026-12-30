@@ -178,18 +178,26 @@ async def outage(lab: Lab) -> Outcome:
 
 
 async def cancellation(lab: Lab) -> Outcome:
-    held = await lab.spawn("executing")
+    held = await lab.spawn("second")
     wf = await lab.submit()
     await held.barrier("executing")
+    async with lab.sessions() as db:
+        before = await db.get(Workflow, wf)
+        assert before and before.counts["READY"] == 2 and before.counts["RUNNING"] == 1
     await lab.cancel(wf)
     row = await lab.terminal(wf, "CANCELLED")
-    assert row.counts["CANCELLED"] == 6 and not row.context and not row.result
+    assert row.counts["CANCELLED"] == 5 and row.context_revision == 1 and not row.result
     held.release()
     await lab.empty()
     async with lab.sessions() as db:
-        states = list(await db.scalars(select(Attempt.state).where(Attempt.worker_id == held.id)))
-        assert states == ["CANCELLED"]
-    return dict(workflow=str(wf), cancelled=6, accepted=0, attempts=1)
+        states = sorted(await db.scalars(select(Attempt.state).where(Attempt.worker_id == held.id)))
+        assert states == ["CANCELLED", "SUCCEEDED"]
+        assert not await db.scalar(
+            select(Box).where(Box.workflow_id == wf, Box.closed_at.is_(None))
+        )
+        current = await db.get(Workflow, wf)
+        assert current and current.context == before.context and current.counts == row.counts
+    return dict(workflow=str(wf), ready_at_cancel=2, cancelled=5, accepted=1, attempts=2)
 
 
 async def draining(lab: Lab) -> Outcome:

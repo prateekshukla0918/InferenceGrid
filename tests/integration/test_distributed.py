@@ -404,3 +404,59 @@ async def test_backlog_and_obsolete_generation(settings: Settings) -> None:
             await r.claim(worker, Claim(message=wrong, stream_id=msg.stream_id))
         ).action == "ack"
         assert (await r.claim(worker, Claim(message=msg.dispatch, stream_id=msg.stream_id))).work
+
+
+async def test_old_worker_cannot_overwrite_replacement_result(settings: Settings) -> None:
+    async with run(distributed(settings)) as r:
+        first, second = await r.worker(), await r.worker()
+        await sweep(r.cfg, r.sessions)
+        original = await r.delivery()
+        work = (await r.claim(first, original)).work
+        assert work
+        output = await instantiate(work.agent).receive(work.task, work)
+        await r.expire()
+        await sweep(r.cfg, r.sessions)
+        replacement = await r.delivery()
+        current = (await r.claim(second, replacement)).work
+        assert current
+        async with r.sessions.begin() as db:
+            w = await r.control(db, second)
+            assert (await w.finish(Completion(fence=current.fence, output=output))).action == "ack"
+        async with r.sessions.begin() as db:
+            row = await db.get(Workflow, r.wf)
+            assert row and row.context_revision == 1 and row.counts["READY"] == 3
+            before = row.context.copy(), row.event_seq
+            w = await r.control(db, first)
+            assert (await w.finish(Completion(fence=work.fence, output=output))).action == "defer"
+        async with r.sessions() as db:
+            row = await db.get(Workflow, r.wf)
+            node = await db.get(Task, original.message.task_id)
+            assert row and (row.context, row.event_seq) == before
+            assert node and node.winner_id == current.fence.attempt_id
+        await r.stream.acknowledge(original.stream_id)
+        assert (await r.stream.health())["pending"] == 1
+        await r.stream.acknowledge(replacement.stream_id)
+
+
+async def test_invalid_remote_result_rolls_back_protocol(settings: Settings) -> None:
+    from inferencegrid.protocols.agents import Analysis, Finding
+
+    async with run(distributed(settings)) as r:
+        worker = await r.worker()
+        await sweep(r.cfg, r.sessions)
+        work = (await r.claim(worker, await r.delivery())).work
+        assert work
+        wrong_role = Analysis(findings=(Finding(category="unverified", claim="not a plan"),))
+        async with r.sessions.begin() as db:
+            reply = await (await r.control(db, worker)).finish(
+                Completion(fence=work.fence, output=wrong_role)
+            )
+            assert reply.action == "ack"
+        async with r.sessions() as db:
+            row = await db.get(Workflow, r.wf)
+            assert (
+                row
+                and not row.context
+                and row.state == "FAILED"
+                and row.error_code == "INVALID_RESULT"
+            )

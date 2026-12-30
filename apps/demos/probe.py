@@ -21,10 +21,15 @@ def usage() -> dict[str, float]:
 
 
 class Probe(WorkerProcess):
+    executions = 0
     hold: str
     release: asyncio.Event
 
     async def checkpoint(self, stage: str) -> None:
+        if stage == "executing":
+            self.executions += 1
+            if self.hold == "second" and self.executions == 2:
+                self.hold = stage
         if stage == self.hold:
             self.hold = ""
             print(json.dumps({"event": "barrier", "stage": stage}), flush=True)

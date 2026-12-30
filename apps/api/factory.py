@@ -4,12 +4,13 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from inferencegrid.authentication import Authentication
 from inferencegrid.config import Settings
+from inferencegrid.distributed.backend import DistributedBackend
 from inferencegrid.observability.logging import configure
 from inferencegrid.orchestration.runner import Supervisor
 from inferencegrid.persistence.database import make_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from . import agents, auth, collaboration, execution, health, workflows
+from . import agents, auth, collaboration, execution, health, workers, workflows
 from .dependencies import Resources
 from .http import ErrorEnvelope, RequestBoundary, register_errors
 from .throttle import Throttle
@@ -21,7 +22,11 @@ def create_app(settings: Settings) -> FastAPI:
         configure(settings.log_level)
         engine = make_engine(settings)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
-        supervisor = Supervisor(sessions, settings.local_slots)
+        supervisor = (
+            DistributedBackend(sessions, settings)
+            if settings.execution_backend == "distributed"
+            else Supervisor(sessions, settings.local_slots)
+        )
         app.state.resources = Resources(
             settings,
             sessions,
@@ -53,4 +58,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(collaboration.router, prefix="/api/v1")
     app.include_router(execution.router, prefix="/api/v1")
     app.include_router(workflows.router, prefix="/api/v1")
+    if settings.execution_backend == "distributed":
+        app.include_router(workers.internal, prefix="/api/v1")
+        app.include_router(workers.router, prefix="/api/v1")
     return app

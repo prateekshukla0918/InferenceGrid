@@ -44,7 +44,7 @@ select = ["E4", "E7", "E9", "F", "I", "UP", "B", "ASYNC", "RUF"]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["apps/api", "packages/inferencegrid", "tests", "scripts"]
+files = ["apps", "packages/inferencegrid", "tests", "scripts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

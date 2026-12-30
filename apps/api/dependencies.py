@@ -1,14 +1,19 @@
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Annotated, cast
+from typing import Annotated, Protocol, cast
+from uuid import UUID
 
 from fastapi import Depends, Request
 from inferencegrid.authentication import Authentication
 from inferencegrid.config import Settings
-from inferencegrid.orchestration.runner import Supervisor
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .throttle import Throttle
+
+
+class Backend(Protocol):
+    def launch(self, owner: UUID, workflow: UUID, *, cancel: bool = False) -> object: ...
+    async def shutdown(self) -> None: ...
 
 
 @dataclass
@@ -17,7 +22,11 @@ class Resources:
     sessions: async_sessionmaker[AsyncSession]
     auth: Authentication
     throttle: Throttle
-    supervisor: Supervisor
+    supervisor: Backend
+
+    @property
+    def pool(self) -> str | None:
+        return self.settings.pool if self.settings.execution_backend == "distributed" else None
 
 
 def resources(request: Request) -> Resources:
@@ -30,7 +39,7 @@ Services = Annotated[Resources, Depends(resources)]
 async def session(services: Services) -> AsyncIterator[AsyncSession]:
     async with services.sessions.begin() as transaction:
         yield transaction
-        command = transaction.info.get("local_execution")
+        command = transaction.info.get("execution")
     # Launch or signal only after the request transaction has committed. A failed
     # commit must never wake a coordinator or revoke an existing task's slot.
     if command:

@@ -18,13 +18,13 @@ from inferencegrid.persistence.models import (
 )
 from inferencegrid.protocols.agents import Report, Result
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .auth import Owner
-from .dependencies import Database
+from .dependencies import Database, Services
 from .workflows import Detail, Match, Store, detail
 
-router = APIRouter(prefix="/workflows", tags=["local workflow execution"])
+router = APIRouter(prefix="/workflows", tags=["workflow execution"])
 type PageSize = Annotated[int, Query(ge=1, le=100)]
 type After = Annotated[int, Query(ge=0, le=2**63 - 1)]
 
@@ -47,17 +47,18 @@ async def start(
     owner: Owner,
     db: Database,
     match: Match,
+    services: Services,
     request: Request,
     response: Response,
     key: Annotated[str, Header(alias="Idempotency-Key", pattern=r"^[\x20-\x7E]{1,128}$")],
 ) -> Detail:
     if await request.body():
         raise ServiceError(422, "INVALID_REQUEST", "Start takes no body.")
-    row, created = await Execution(db, owner.id, workflow_id).admit(
+    row, created = await Execution(db, owner.id, workflow_id, services.pool).admit(
         key, match, correlation_id.get()
     )
     if created:
-        db.info["local_execution"] = (owner.id, row.id, False)
+        db.info["execution"] = (owner.id, row.id, False)
     else:
         response.status_code = 200
     return detail(row, response)
@@ -65,13 +66,18 @@ async def start(
 
 @router.post("/{workflow_id}/cancel", status_code=202, responses={200: {"model": Detail}})
 async def cancel(
-    workflow_id: UUID, owner: Owner, db: Database, request: Request, response: Response
+    workflow_id: UUID,
+    owner: Owner,
+    db: Database,
+    request: Request,
+    response: Response,
+    services: Services,
 ) -> Detail:
     if await request.body():
         raise ServiceError(422, "INVALID_REQUEST", "Cancellation takes no body.")
-    row = await Execution(db, owner.id, workflow_id).cancel(correlation_id.get())
+    row = await Execution(db, owner.id, workflow_id, services.pool).cancel(correlation_id.get())
     if row.state == "CANCELLING":
-        db.info["local_execution"] = (owner.id, row.id, True)
+        db.info["execution"] = (owner.id, row.id, True)
     else:
         response.status_code = 200
     return detail(row, response)
@@ -124,6 +130,14 @@ async def views(
         .order_by(TaskDependency.parent_id)
     ):
         parents[edge.child_id].append(edge.parent_id)
+    counts = {
+        task: count
+        for task, count in await store.db.execute(
+            select(ExecutionAttempt.task_id, func.count())
+            .where(ExecutionAttempt.task_id.in_(ids))
+            .group_by(ExecutionAttempt.task_id)
+        )
+    }
     items = [
         TaskView(
             id=n.id,
@@ -135,7 +149,7 @@ async def views(
             revision=n.revision,
             remaining=n.remaining,
             dependencies=parents[n.id],
-            attempts=int(n.started_at is not None),
+            attempts=counts.get(n.id, 0),
             ready_at=n.ready_at,
             started_at=n.started_at,
             finished_at=n.finished_at,
@@ -168,6 +182,11 @@ class AttemptView(BaseModel):
     id: UUID
     task_id: UUID
     ordinal: int
+    worker_id: UUID | None
+    dispatch_id: UUID | None
+    stream_id: str | None
+    lease_until: datetime | None
+    renewed_at: datetime | None
     generation: int
     state: AttemptState
     started_at: datetime

@@ -1,7 +1,9 @@
 import asyncio
 
 from fastapi import APIRouter
+from inferencegrid.distributed.backend import DistributedBackend
 from inferencegrid.errors import ServiceError
+from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -25,4 +27,10 @@ async def ready(services: Services) -> dict[str, str]:
                     raise ServiceError(503, "SCHEMA_UNAVAILABLE", "Schema not ready.")
     except (TimeoutError, SQLAlchemyError, OSError):
         raise ServiceError(503, "DATABASE_UNAVAILABLE", "Database unavailable.") from None
+    if isinstance(services.supervisor, DistributedBackend):
+        try:
+            async with asyncio.timeout(services.settings.readiness_seconds):
+                await services.supervisor.stream.client.ping()
+        except (TimeoutError, RedisError, OSError):
+            raise ServiceError(503, "BROKER_UNAVAILABLE", "Broker unavailable.") from None
     return {"status": "ready"}

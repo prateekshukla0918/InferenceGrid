@@ -90,6 +90,7 @@ class Workflow(Timestamped, Base):
     context: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     context_revision: Mapped[int] = mapped_column(BigInteger, server_default="0")
     collaboration: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    dispatch_pool: Mapped[str | None] = mapped_column(Text)
     start_key: Mapped[str | None] = mapped_column(Text)
     start_digest: Mapped[str | None] = mapped_column(Text)
     trace_id: Mapped[UUID | None]
@@ -282,8 +283,19 @@ class ExecutionAttempt(Base):
         UniqueConstraint("task_id", "id", name="uq_attempt_identity"),
         UniqueConstraint("task_id", "ordinal", name="uq_attempt_ordinal"),
         UniqueConstraint("task_id", "generation", name="uq_attempt_generation"),
+        ForeignKeyConstraint(
+            ["dispatch_id", "task_id", "generation"],
+            ["dispatch_outbox.id", "dispatch_outbox.task_id", "dispatch_outbox.generation"],
+            name="fk_attempt_dispatch",
+        ),
         CheckConstraint(
-            "state IN ('RUNNING','SUCCEEDED','FAILED','TIMED_OUT','CANCELLED') AND (state='RUNNING') = (finished_at IS NULL) AND ordinal>0 AND generation>0 AND deadline>started_at",
+            "(worker_id IS NULL AND dispatch_id IS NULL AND lease_until IS NULL AND renewed_at IS NULL) OR (worker_id IS NOT NULL AND dispatch_id IS NOT NULL AND lease_until IS NOT NULL AND renewed_at IS NOT NULL AND lease_until<=deadline AND lease_until>renewed_at)",
+            name="ck_attempt_lease",
+        ),
+        Index("ix_worker_active", "worker_id", "state"),
+        Index("ix_attempt_expiry", "lease_until", postgresql_where=text("state='RUNNING'")),
+        CheckConstraint(
+            "state IN ('RUNNING','SUCCEEDED','FAILED','LOST','TIMED_OUT','CANCELLED') AND (state='RUNNING') = (finished_at IS NULL) AND ordinal>0 AND generation>0 AND deadline>started_at",
             name="ck_attempt",
         ),
         Index("uq_live_attempt", "task_id", unique=True, postgresql_where=text("state='RUNNING'")),
@@ -293,6 +305,14 @@ class ExecutionAttempt(Base):
     )
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     task_id: Mapped[UUID] = mapped_column(ForeignKey("workflow_tasks.id"))
+    worker_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("workers.id", name="fk_attempt_worker")
+    )
+    dispatch_id: Mapped[UUID | None]
+    stream_id: Mapped[str | None] = mapped_column(Text)
+    renewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    base_revision: Mapped[int | None]
     ordinal: Mapped[int]
     generation: Mapped[int]
     state: Mapped[str] = mapped_column(Text)
@@ -301,3 +321,71 @@ class ExecutionAttempt(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_code: Mapped[str | None] = mapped_column(Text)
     revision: Mapped[int] = mapped_column(BigInteger, server_default="1")
+
+
+class Worker(Timestamped, Base):
+    __tablename__ = "workers"
+    __table_args__ = (
+        CheckConstraint(
+            "capacity BETWEEN 1 AND 4 AND protocol='1.0' AND state IN ('AVAILABLE','BUSY','STALE','DRAINING','OFFLINE')",
+            name="ck_worker_limits",
+        ),
+        UniqueConstraint("instance_id", name="uq_worker_instance"),
+        Index(
+            "uq_worker_live_name",
+            "pool",
+            "name",
+            unique=True,
+            postgresql_where=text("state IN ('AVAILABLE','BUSY','DRAINING')"),
+        ),
+        Index("ix_pool_heartbeat", "pool", "heartbeat_at"),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    instance_id: Mapped[UUID]
+    name: Mapped[str] = mapped_column(Text)
+    pool: Mapped[str] = mapped_column(Text)
+    protocol: Mapped[str] = mapped_column(Text)
+    capabilities: Mapped[list[str]] = mapped_column(JSONB)
+    capacity: Mapped[int]
+    token_digest: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text)
+    heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DispatchOutbox(Base):
+    __tablename__ = "dispatch_outbox"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workflow_id", "task_id"], ["workflow_tasks.workflow_id", "workflow_tasks.id"]
+        ),
+        UniqueConstraint("task_id", "generation", name="uq_outbox_generation"),
+        UniqueConstraint("id", "task_id", "generation", name="uq_dispatch_fence"),
+        CheckConstraint(
+            "generation>0 AND attempts>=0 AND failures>=0 AND duplicates>=0 AND priority BETWEEN 0 AND 100",
+            name="ck_dispatch",
+        ),
+        Index(
+            "ix_outbox_due",
+            "pool",
+            "available_at",
+            "priority",
+            postgresql_where=text("closed_at IS NULL"),
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    task_id: Mapped[UUID]
+    workflow_id: Mapped[UUID]
+    generation: Mapped[int]
+    pool: Mapped[str] = mapped_column(Text)
+    priority: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    relay_token: Mapped[UUID | None]
+    relay_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(server_default="0")
+    failures: Mapped[int] = mapped_column(server_default="0")
+    duplicates: Mapped[int] = mapped_column(server_default="0")
+    error_code: Mapped[str | None] = mapped_column(Text)
+    stream_id: Mapped[str | None] = mapped_column(Text)

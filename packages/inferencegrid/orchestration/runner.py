@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from time import perf_counter
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -40,6 +41,7 @@ class Supervisor:
         self.after = after
         self.active = 0
         self.peak = 0
+        self.scheduling_seconds = 0.0
 
     def launch(self, owner: UUID, workflow: UUID, *, cancel: bool = False) -> asyncio.Task[None]:
         if workflow not in self.jobs:
@@ -94,6 +96,7 @@ class Supervisor:
 
     async def drive(self, owner: UUID, workflow: UUID) -> None:
         queue = ReadyQueue()
+        scheduling_start = perf_counter()
         async with self.sessions.begin() as db:
             store = Execution(db, owner, workflow)
             started = await store.begin()
@@ -102,6 +105,7 @@ class Supervisor:
             concurrency, deadline = started
             for item in store.ready:
                 queue.push(item)
+        self.scheduling_seconds += perf_counter() - scheduling_start
         running: set[asyncio.Task[tuple[list[Ready], bool]]] = set()
         try:
             async with asyncio.timeout((deadline - datetime.now(UTC)).total_seconds()):
@@ -114,9 +118,11 @@ class Supervisor:
                         and not (running and self.capacity.locked())
                     ):
                         await self.capacity.acquire()
+                        scheduling_start = perf_counter()
                         try:
                             async with self.sessions.begin() as db:
                                 ticket = await Execution(db, owner, workflow).claim(queue.pop())
+                            self.scheduling_seconds += perf_counter() - scheduling_start
                             job = asyncio.create_task(self.execute(ticket), name=ticket.spec.key)
                             job.add_done_callback(lambda _: self.capacity.release())
                             running.add(job)

@@ -123,7 +123,9 @@ A 409 on a transiently full worker is not permission to discard work. Leave it p
 
 ## Models and observability
 
-`ModelInput = {provider, name, revision, adapter_ref, capabilities, context_tokens, max_output_tokens, priority, policy}`. Validate against approved adapters, positive limits, known capability schema and local data policy. `ModelView` exposes only `id, provider, name, revision, capabilities, context_tokens, max_output_tokens, health, checked_at`. For interval queries accept UTC `from` inclusive and `to` exclusive, default the last hour, maximum 24 hours, with `from < to`. Empty intervals have zero counts and null undefined ratios or percentiles.
+`ModelInput = {provider, name, revision, adapter_ref, capabilities, context_tokens, max_output_tokens, priority, policy}`. Validate against approved adapters, positive limits, known capability schema and local data policy. `ModelView` exposes only `id, provider, name, revision, capabilities, context_tokens, max_output_tokens, health, checked_at`.
+
+For interval queries accept UTC `from` inclusive and `to` exclusive, default the last hour, maximum 24 hours, with `from < to`. Filter inference records by `started_at`. Count dispatched invocations separately from cache hits and pre-dispatch rejections. Derive latency from finished calls and token totals from settled `charged_tokens`. Return zero counts and null undefined ratios or percentiles for empty intervals.
 
 | Method and path | Access and input | Success and behavior |
 | --- | --- | --- |

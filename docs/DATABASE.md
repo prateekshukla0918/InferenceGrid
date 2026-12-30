@@ -81,7 +81,7 @@ These are initial local retention defaults, subject to privacy review before hos
 - **Purpose and keys** — Logical node and single accepted output. PK `id`, FKs `(owner_id,workflow_id) → workflows(owner_id,id)` and `(owner_id,agent_id) → agent_definitions(owner_id,id)`. Optional `(id,winner_id) → execution_attempts(task_id,id)` added after both tables exist.
 - **Columns** — `node_key text`, `capability text`, `input jsonb`, `state text`, `priority int`, `generation int`, `depth int`, `iterations int`, `max_attempts int`, `ready_at time?`, `retry_at time?`, `result jsonb?`, `result_digest text?`, `error_code text?`, `revision bigint`.
 - **Constraints and access** — Unique `(workflow_id,node_key)` and `(workflow_id,id)`. Only SUCCEEDED has a winner and result. Index `(workflow_id,state)`, partial READY index `(priority DESC,ready_at,id)` and partial RETRY_WAIT index `(retry_at)`.
-- **Retention** — Run retention. Clear the nullable winner reference within the purge transaction using suitable deferred constraints or delete the whole run with coordinated cascading keys.
+- **Retention** — Run retention. Defer the winner foreign key during an atomic purge so attempts and their tasks can be removed together without temporarily clearing a successful task's winner.
 
 ### task_dependencies
 
@@ -116,7 +116,7 @@ These are initial local retention defaults, subject to privacy review before hos
 ### inference_requests
 
 - **Purpose and keys** — One routing rejection, cache reuse or provider invocation per row. PK `id`, FK `attempt_id → execution_attempts`, optional `model_id → model_definitions` for pre-selection rejection. Group alternatives by `call_id uuid`.
-- **Columns** — `try_no int`, `adapter_kind text`, `status text`, `cache_status text`, `input_digest text`, `request_digest text`, `reserved_tokens int`, `input_tokens int?`, `output_tokens int?`, `usage_source text`, `started_at time`, `finished_at time?`, `error_code text?`, `cost_estimate numeric(16,6)?`.
+- **Columns** — `try_no int`, `adapter_kind text`, `status text` (reserved, succeeded, failed, rejected or uncertain), `cache_status text`, `input_digest text`, `request_digest text`, `reserved_tokens int`, `charged_tokens int?`, `input_tokens int?`, `output_tokens int?`, `usage_source text`, `started_at time`, `deadline time`, `finished_at time?`, `error_code text?`, `cost_estimate numeric(16,6)?`. Preserve the original reservation and the amount actually charged separately for ambiguous timeouts.
 - **Constraints and access** — Unique `(attempt_id,call_id,try_no)` prevents double reservation. Index `(model_id,started_at)` and open `(status,started_at)`. Derive owner through attempt → task → workflow.
 - **Retention** — Run retention. Keep only sanitized aggregates thereafter.
 
@@ -155,7 +155,7 @@ Publishing before commit exposes work that may roll back. Publishing after commi
 
 1. Commit READY, the new generation, an event and one outbox row together. The unique pair, independent of Redis stream ID, identifies the work.
 2. Reserve a bounded batch of due rows using [FOR UPDATE SKIP LOCKED](https://www.postgresql.org/docs/17/sql-select.html) and short relay leases. Commit reservations first. Use this queue technique only for work selection. Order eligible rows by task priority, ready time and ID.
-3. Outside the transaction, `XADD` references and trace context. On success conditionally mark published. On failure let the reservation expire and retry with bounded backoff. A crash after publication can produce two stream IDs for the same dispatch key.
+3. Outside the transaction, `XADD` references and trace context. On success conditionally mark published. On failure let the reservation expire and retry with bounded backoff. A crash after publication can produce two stream IDs for the same dispatch key. Reoffering an existing key reuses its headroom allocation so a lost stream cannot permanently block a full pool.
 4. Workers use `XREADGROUP` and the guarded claim. `XACK` only after a durable outcome or confirmed superseded delivery. An unknown commit response requires re-reading the receipt. Never infer execution authority from a delivery or idle time.
 5. On restart or Redis loss, inspect current READY rows against open intents. Recreate missing intents and reoffer overdue published generations with no confirmed claim, subject to backpressure. Recreate lost groups before resuming. Use `XAUTOCLAIM` for idle deliveries and the independent lease sweep for expired attempts. Never steal a valid lease.
 6. Recover current state from PostgreSQL and compare the latest checkpoint to subsequent events. Recompute readiness and timers without rolling back completed rows. Reconcile reserved tokens and worker slots before launching more work. During database outage pause claims, effects and acknowledgements. Resume via the same checks.

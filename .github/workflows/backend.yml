@@ -1,0 +1,59 @@
+name: Backend verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: inferencegrid_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - "127.0.0.1:5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U postgres -d inferencegrid_test"
+          --health-interval 5s --health-timeout 4s --health-retries 10
+    env:
+      IG_ENV: test
+      IG_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:5432/inferencegrid_test
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          version: "0.13.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install locked Python environment
+        run: |
+          uv python install 3.12
+          uv sync --locked --python 3.12
+          uv run --locked python -c 'import secrets; print("IG_SESSION_SECRET="+secrets.token_urlsafe(48))' >> "$GITHUB_ENV"
+      - name: Check source and docs
+        run: |
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
+          uv run --locked mypy
+          uv run --locked python scripts/check_docs.py
+      - name: Unit tests
+        run: uv run --locked pytest -q tests/unit
+      - name: Check migrations on a disposable PostgreSQL service
+        run: |
+          uv run --locked alembic upgrade head
+          uv run --locked alembic check
+          uv run --locked alembic downgrade base
+          uv run --locked alembic upgrade head
+          uv run --locked alembic check
+      - name: Integration tests
+        run: uv run --locked pytest -q tests/integration

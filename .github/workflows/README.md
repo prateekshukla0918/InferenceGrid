@@ -1,3 +1,3 @@
-# Automation boundary
+# Backend checks
 
-Phase 1 will add read-only pull request checks for the locked Python environment, migrations and test suite. Pin actions by commit and keep secrets unavailable to untrusted contributions. Add frontend checks when a client exists. No automation runs in Phase 0.
+The backend workflow uses pinned actions, read-only repository access, a locked Python environment and a disposable PostgreSQL 17 service published on loopback. Its trust authentication is for the isolated job only. Never run the downgrade step against a persistent environment.

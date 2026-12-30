@@ -115,7 +115,9 @@ class Lab:
     async def admit(self, workflow: UUID) -> None:
         owner = self.runs[workflow]
         async with self.sessions.begin() as db:
-            await Execution(db, owner, workflow, self.cfg.pool).admit(uuid4().hex, '"1"', uuid4())
+            await Execution(db, owner, workflow, self.cfg.pool).admit(
+                uuid4().hex, '"1"', uuid4(), self.cfg.models
+            )
         self.backend.launch(owner, workflow)
 
     async def cancel(self, workflow: UUID) -> None:

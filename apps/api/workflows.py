@@ -72,6 +72,8 @@ def detail(row: Workflow, response: Response) -> Detail:
             "deadline": row.deadline,
             "error_code": row.error_code,
             "generated_count": row.generated_count,
+            "tokens_used": row.tokens_used,
+            "tokens_reserved": row.tokens_reserved,
             "name": row.name,
             "graph": row.definition,
             "limits": row.limits,

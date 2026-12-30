@@ -24,6 +24,7 @@ from inferencegrid.distributed.protocol import (
     Work,
 )
 from inferencegrid.distributed.streams import Delivery, Streams
+from inferencegrid.inference.provider import Suggestion
 from redis.exceptions import RedisError
 
 
@@ -86,7 +87,9 @@ class WorkerProcess:
 
     async def post(self, route: str, body: Contract) -> bytes:
         response = await self.http.post(
-            f"{self.identity.worker_id}/{route}", json=body.model_dump(mode="json")
+            f"{self.identity.worker_id}/{route}",
+            json=body.model_dump(mode="json"),
+            timeout=125 if route == "infer" else 3,
         )
         if response.status_code == 403:
             self.stop.set()
@@ -127,7 +130,12 @@ class WorkerProcess:
                 return
             await self.checkpoint("executing")
             try:
-                output = await instantiate(work.agent).receive(work.task, work)
+                answer = (
+                    Suggestion.model_validate_json(await self.post("infer", work.fence))
+                    if work.inference
+                    else None
+                )
+                output = await instantiate(work.agent, answer).receive(work.task, work)
             except Exception:
                 output = None
             decision = Decision.model_validate_json(

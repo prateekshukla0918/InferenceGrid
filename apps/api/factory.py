@@ -5,12 +5,22 @@ from fastapi import FastAPI
 from inferencegrid.authentication import Authentication
 from inferencegrid.config import Settings
 from inferencegrid.distributed.backend import DistributedBackend
+from inferencegrid.inference.engine import Engine
 from inferencegrid.observability.logging import configure
 from inferencegrid.orchestration.runner import Supervisor
 from inferencegrid.persistence.database import make_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from . import agents, auth, collaboration, execution, health, workers, workflows
+from . import (
+    agents,
+    auth,
+    collaboration,
+    execution,
+    health,
+    workers,
+    workflows,
+)
+from . import inference as inference_api
 from .dependencies import Resources
 from .http import ErrorEnvelope, RequestBoundary, register_errors
 from .throttle import Throttle
@@ -22,10 +32,11 @@ def create_app(settings: Settings) -> FastAPI:
         configure(settings.log_level)
         engine = make_engine(settings)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
+        inference = Engine(settings, sessions)
         supervisor = (
             DistributedBackend(sessions, settings)
             if settings.execution_backend == "distributed"
-            else Supervisor(sessions, settings.local_slots)
+            else Supervisor(sessions, settings.local_slots, inference=inference)
         )
         app.state.resources = Resources(
             settings,
@@ -33,11 +44,13 @@ def create_app(settings: Settings) -> FastAPI:
             Authentication(settings),
             Throttle(),
             supervisor,
+            inference,
         )
         try:
             yield
         finally:
             await supervisor.shutdown()
+            await inference.http.aclose()
             await engine.dispose()
 
     app = FastAPI(
@@ -53,6 +66,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.add_middleware(RequestBoundary)
     register_errors(app)
     app.include_router(health.router, prefix="/api/v1")
+    app.include_router(inference_api.router, prefix="/api/v1")
     app.include_router(auth.router, prefix="/api/v1")
     app.include_router(agents.router, prefix="/api/v1")
     app.include_router(collaboration.router, prefix="/api/v1")

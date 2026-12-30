@@ -12,6 +12,7 @@ from inferencegrid.distributed.protocol import (
     Claim,
     Completion,
     Decision,
+    Fence,
     Heartbeat,
     Registration,
     Renewed,
@@ -19,6 +20,10 @@ from inferencegrid.distributed.protocol import (
 )
 from inferencegrid.distributed.relay import loads
 from inferencegrid.errors import ServiceError
+from inferencegrid.inference.provider import Suggestion
+from inferencegrid.orchestration.admission import Spec
+from inferencegrid.orchestration.exchange import Ticket
+from inferencegrid.orchestration.execution import conflict
 from inferencegrid.persistence.models import DispatchOutbox as Outbox
 from inferencegrid.persistence.models import ExecutionAttempt as Attempt
 from inferencegrid.persistence.models import Worker
@@ -68,6 +73,37 @@ async def heartbeat(body: Heartbeat, worker: Controller) -> Renewed:
 @internal.post("/{worker_id}/claim")
 async def claim(body: Claim, worker: Controller) -> Decision:
     return await worker.claim(body)
+
+
+@internal.post("/{worker_id}/infer")
+async def inference(
+    worker_id: UUID,
+    body: Fence,
+    services: Services,
+    authorization: Bearer,
+    instance: Annotated[UUID, Header(alias="X-Worker-Instance")],
+) -> Suggestion:
+    # Never depend on a request-scoped worker transaction across generation.
+    # Heartbeats and cancellation must remain free to take the workflow lock.
+    async with services.sessions.begin() as db:
+        worker = await Control.identify(
+            db, services.settings, worker_id, instance, key(authorization)
+        )
+        found = await worker.lookup(body)
+        if not found:
+            raise conflict()
+        row, node, attempt = found
+        ticket = Ticket(
+            row.id,
+            row.owner_id,
+            Spec.model_validate(node.spec),
+            attempt.id,
+            attempt.deadline,
+            attempt.generation,
+            worker_id,
+            True,
+        )
+    return await services.inference.generate(ticket)
 
 
 @internal.post("/{worker_id}/finish")

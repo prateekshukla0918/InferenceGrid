@@ -5,6 +5,7 @@
 Started from synchronized `c1c9ce1`. All 134 existing tests passed before edits. Git identity is unchanged.
 
 1. **Provider and registry** — Added a configuration-backed allowlist, revision health checks, resource and capability filters, latency and cost ordering, structured responses and an async loopback Ollama adapter. All 40 unit tests and static checks passed. A private Ollama instance with Qwen2.5 0.5B Q4_K_M returned both fixture declarations and a measurement suggestion in direct probes. These probes precede workflow integration. Next, enforce reservations, ownership and execution fences around each call.
+2. **Accounting and worker integration** — `cc1bf66` passed [hosted verification](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52775080075). Both databases reached `0006` without drift. All 41 unit and 107 integration tests, formatting, lint, strict typing, documentation and locked audit passed. A live pilot exposed an early flush while a sibling held a reservation. Corrected the winner transition and repeated the two-worker review with three real calls, 149 reported tokens and three subsequent cache hits. Next, verify the published runtime and measure fresh pairs.
 
 ## Phase 4 · Distributed execution
 

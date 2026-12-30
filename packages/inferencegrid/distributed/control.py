@@ -19,6 +19,7 @@ from inferencegrid.orchestration.graph import Ready
 from inferencegrid.persistence.models import DispatchOutbox as Outbox
 from inferencegrid.persistence.models import ExecutionAttempt as Attempt
 from inferencegrid.persistence.models import (
+    InferenceCall,
     Worker,
     Workflow,
 )
@@ -211,6 +212,7 @@ class Control:
         return Decision(
             action="execute",
             work=Work(
+                inference=t.inference,
                 workflow_id=row.id,
                 fence=Fence(attempt_id=t.attempt, generation=t.generation),
                 agent=agent,
@@ -238,7 +240,17 @@ class Control:
         assert attempt.base_revision is not None
         base = attempt.base_revision
         if body.output is None:
-            await store.settle(t, None, None, "AGENT_FAILURE")
+            code = (
+                await self.db.scalar(
+                    select(InferenceCall.error_code)
+                    .where(InferenceCall.attempt_id == t.attempt)
+                    .order_by(InferenceCall.try_no.desc())
+                    .limit(1)
+                )
+                if row.use_inference
+                else None
+            )
+            await store.settle(t, None, None, code or "AGENT_FAILURE")
         else:
             try:
                 # No worker has write access to the bus. Replay protocol steps

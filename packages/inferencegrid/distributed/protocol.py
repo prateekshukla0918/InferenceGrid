@@ -48,6 +48,7 @@ class Claim(Contract):
 
 
 class Work(Contract):
+    inference: bool = False
     workflow_id: UUID
     fence: Fence
     agent: Definition

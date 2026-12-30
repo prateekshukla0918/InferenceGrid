@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import Depends, Request
 from inferencegrid.authentication import Authentication
 from inferencegrid.config import Settings
+from inferencegrid.inference.engine import Engine
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .throttle import Throttle
@@ -23,6 +24,7 @@ class Resources:
     auth: Authentication
     throttle: Throttle
     supervisor: Backend
+    inference: Engine
 
     @property
     def pool(self) -> str | None:

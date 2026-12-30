@@ -36,8 +36,8 @@ class Valid(BaseModel):
 
 
 @router.post("/validate")
-async def validate(body: Draft, owner: Owner, db: Database) -> Valid:
-    compiled = await compile_draft(Registry(db, owner.id), body)
+async def validate(body: Draft, owner: Owner, db: Database, services: Services) -> Valid:
+    compiled = await compile_draft(Registry(db, owner.id), body, services.settings.models)
     return Valid(valid=True, ordered_keys=compiled.graph.order, effective_limits=body.limits)
 
 
@@ -55,7 +55,7 @@ async def start(
     if await request.body():
         raise ServiceError(422, "INVALID_REQUEST", "Start takes no body.")
     row, created = await Execution(db, owner.id, workflow_id, services.pool).admit(
-        key, match, correlation_id.get()
+        key, match, correlation_id.get(), services.settings.models
     )
     if created:
         db.info["execution"] = (owner.id, row.id, False)

@@ -1,5 +1,6 @@
 """Durable local routing. The trusted host binds actor identity outside the envelope."""
 
+import asyncio
 import hashlib
 from datetime import UTC, datetime, timedelta
 from time import monotonic
@@ -34,6 +35,7 @@ from inferencegrid.protocols.agents import (
 
 from .catalog import PRIMARY, Contract, Definition, Needs, Role, Skill, allowed_tools, rank
 from .context import Entry, Grant, Workspace, apply_context, deny
+from .evidence import read_fixture, snapshot, verify
 
 
 class Receipt(Contract):
@@ -100,7 +102,28 @@ def check_delegation(
             raise deny()
 
 
-def validate_route(
+async def confirm_verdicts(row: Workflow, proposal: object, review: Verification) -> None:
+    # A well-formed verdict alone cannot promote an unsupported claim.
+    # This local profile can recheck the two bounded files at admission.
+    if not isinstance(proposal, Delegation) or not isinstance(
+        proposal.task.input, VerificationInput
+    ):
+        raise invalid()
+    source = Entry.model_validate(row.context[str(proposal.task.input.analysis_id)]).value
+    if not isinstance(source, Analysis):
+        raise invalid()
+    try:
+        files = await asyncio.to_thread(read_fixture)
+    except (OSError, UnicodeError, ServiceError):
+        raise ServiceError(409, "SOURCE_CHANGED", "Cannot confirm source.") from None
+    if snapshot(files) != review.snapshot_id:
+        raise ServiceError(409, "SOURCE_CHANGED", "Pinned source changed.")
+    expected = {f.id: verify(f, files, row.id).status for f in source.findings}
+    if any(expected.get(d.finding_id) != d.status for d in review.decisions):
+        raise ServiceError(409, "INVALID_VERDICT", "Verdict conflicts with source evidence.")
+
+
+async def validate_route(
     row: Workflow,
     grant: Grant,
     sender: Definition,
@@ -117,6 +140,7 @@ def validate_route(
             or sender.id != planner
             or recipient.id != planner
             or payload.required != (Skill.PLAN,)
+            or not rank(recipient, payload)
         ):
             raise deny()
         return 0
@@ -187,6 +211,7 @@ def validate_route(
             ids = [d.finding_id for d in payload.decisions]
             if len(ids) != len(set(ids)) or set(ids) != set(parent.payload.finding_refs):
                 raise invalid()
+            await confirm_verdicts(row, chain[0].payload, payload)
         case ContextUpdate():
             if payload.namespace != message.task_id:
                 raise deny()
@@ -221,7 +246,12 @@ def validate_route(
                 or payload.context_revision != row.context_revision
             ):
                 raise invalid()
-            if any(ref.snapshot_id != grant.snapshot_id for ref in payload.evidence):
+            references = (
+                tuple(f.evidence for f in payload.output.findings if f.evidence)
+                if isinstance(payload.output, Analysis)
+                else ()
+            )
+            if payload.evidence != references:
                 raise deny()
         case Failure() | Cancellation():
             if isinstance(parent.payload, ContextUpdate):
@@ -284,7 +314,9 @@ class LocalBus:
             and message.payload.base_revision != row.context_revision
         ):
             raise ServiceError(409, "STALE_CONTEXT", "Refresh context before updating.")
-        depth = validate_route(row, grant, sender, recipient, message, history)
+        depth = await validate_route(row, grant, sender, recipient, message, history)
+        if datetime.now(UTC) >= message.deadline:
+            raise ServiceError(409, "DEADLINE_EXCEEDED", "Task deadline elapsed.")
         seq = row.event_seq + 1
         values = message.model_dump(exclude={"payload"})
         saved = await space.db.scalar(
@@ -305,7 +337,7 @@ class LocalBus:
             apply_context(row, sender, message.payload, grant)
         row.event_seq = seq
         duration = round((monotonic() - start) * 1000, 3)
-        kind = "agent." + message.message_type
+        kind = "agent." + message.message_type.removeprefix("agent.")
         failure = message.payload.code if isinstance(message.payload, Failure) else None
         metadata = {
             "agent_id": str(actor),

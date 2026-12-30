@@ -3,16 +3,17 @@ import logging
 import sys
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from typing import TextIO
 from uuid import UUID
 
 correlation_id: ContextVar[UUID] = ContextVar("correlation_id")
 logger = logging.getLogger("inferencegrid.http")
 
 
-def configure(level: str) -> None:
+def configure(level: str, *, stream: TextIO | None = None) -> None:
     logger.setLevel(level)
     logger.propagate = False
-    logger.handlers = [logging.StreamHandler(sys.stdout)]
+    logger.handlers = [logging.StreamHandler(stream if stream is not None else sys.stdout)]
     # The server's default access records include untrusted raw paths and query parameters.
     logging.getLogger("uvicorn.access").disabled = True
 

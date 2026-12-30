@@ -122,3 +122,14 @@ async def test_foreign_and_unauthenticated_agents(app: FastAPI, client: AsyncCli
 async def test_no_privilege_escalation(client: AsyncClient, change: dict[str, Any]) -> None:
     await sign_in(client)
     assert (await client.post("agents", json={**agent("New"), **change})).status_code == 422
+
+
+async def test_discovery_requires_every_skill_and_grant(client: AsyncClient) -> None:
+    await sign_in(client)
+    await client.post("agents", json=agent("Partial"))
+    await client.post("agents", json={**agent("No reader", extra=True), "tool_grants": []})
+    needs = {"required": ["repository.inventory", "analysis.text"], "tools": ["fixture.read"]}
+    assert (await client.post("agents/discover", json=needs)).status_code == 404
+    eligible = (await client.post("agents", json=agent("Complete", extra=True))).json()
+    found = (await client.post("agents/discover", json=needs)).json()
+    assert found["agent_id"] == eligible["id"] and found["required"] == needs["required"]

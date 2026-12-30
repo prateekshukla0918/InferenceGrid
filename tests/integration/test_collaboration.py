@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
+from inferencegrid.agents.builtins import Access, Verifier
 from inferencegrid.agents.bus import LocalBus
 from inferencegrid.agents.catalog import AgentPatch, Needs, Role, Skill
 from inferencegrid.agents.context import Bounds, Workspace
@@ -27,6 +28,7 @@ from inferencegrid.protocols.agents import (
     Plan,
     PlanInput,
     Task,
+    Verification,
     VerificationInput,
     canonical,
     decode,
@@ -96,6 +98,7 @@ async def test_persisted_demo_and_restarted_reader(app: FastAPI, settings: Setti
             envelope = Envelope.model_validate(message, from_attributes=True)
             assert decode(canonical(envelope)) == envelope
             assert event.seq == message.seq and event.data["message_id"] == str(message.message_id)
+            assert event.kind == "agent." + message.message_type.removeprefix("agent.")
             assert event.correlation_id == message.correlation_id == messages[0].correlation_id
             assert "ledger-reader" not in str(event.data) and "two regions" not in str(event.data)
             assert message.causation_id in seen if seen else message.causation_id is None
@@ -373,3 +376,43 @@ async def test_oversize_context_and_cancellation_are_atomic(
             )
         with pytest.raises(ServiceError, match="INVALID_EXCHANGE"):
             await accepted(seed, bus, root.message, actor, "After stop", 4)
+
+
+async def test_bus_rejects_unsupported_verdict(
+    app: FastAPI, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = Verifier.process
+
+    async def unreliable(agent: Verifier, body: VerificationInput, access: Access) -> Verification:
+        review = await original(agent, body, access)
+        return Verification(
+            snapshot_id=review.snapshot_id,
+            decisions=tuple(d.model_copy(update={"status": "verified"}) for d in review.decisions),
+        )
+
+    monkeypatch.setattr(Verifier, "process", unreliable)
+    seed = await setup(app, client, snapshot=snapshot(read_fixture()))
+    async with seed.sessions.begin() as db:
+        space = seed.workspace(db)
+        engine = Delegator(space)
+        root = await engine.plan(request(seed), uuid4())
+        analysis = await engine.delegate(seed.grant.planner, root.message, assignment(seed))
+        task = Task(
+            input=VerificationInput(
+                snapshot_id=seed.grant.snapshot_id, analysis_id=analysis.result.task_id
+            ),
+            requirements=Needs(required=(Skill.VERIFY,), tools=("fixture.read",)),
+        )
+        with pytest.raises(ServiceError, match="INVALID_VERDICT"):
+            await engine.delegate(seed.grant.planner, root.message, task)
+    async with seed.sessions() as db:
+        assert (await seed.workspace(db).workflow()).context_revision == 2
+        assert (
+            await db.scalar(
+                select(AgentMessage).where(
+                    AgentMessage.workflow_id == seed.workflow,
+                    AgentMessage.message_type == "verification.result",
+                )
+            )
+            is None
+        )

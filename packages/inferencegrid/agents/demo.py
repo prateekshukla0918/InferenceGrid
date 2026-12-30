@@ -3,6 +3,7 @@
 import asyncio
 import json
 import secrets
+import sys
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from inferencegrid.authentication import Authentication
 from inferencegrid.config import Settings, load_settings
 from inferencegrid.errors import ServiceError
-from inferencegrid.observability.logging import correlation_id
+from inferencegrid.observability.logging import configure, correlation_id
 from inferencegrid.orchestration.contracts import Draft, Graph, Node
 from inferencegrid.orchestration.drafts import Drafts
 from inferencegrid.persistence.database import make_engine
@@ -162,6 +163,7 @@ async def demonstrate(
 
 async def main() -> None:
     settings = load_settings()
+    configure(settings.log_level, stream=sys.stderr)
     engine = make_engine(settings)
     try:
         summary = await demonstrate(settings, async_sessionmaker(engine, expire_on_commit=False))

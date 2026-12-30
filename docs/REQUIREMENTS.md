@@ -6,6 +6,8 @@ Only the MVP column gates delivery. Advanced features require evidence of need a
 
 The Phase 2 acceptance checks use the [local interaction profile](AGENT_PROTOCOL.md) on a test-mode draft. The collaboration tests exercise registry selection, a bounded planner, evidence review, PostgreSQL receipts and conflicts between distinct writers. The [delivery record](../PROGRESS.md) distinguishes these results from the eventual execution platform.
 
+The [Phase 3 demonstrations](DEMO_WORKFLOW.md) and PostgreSQL integration tests exercise graph admission, independently scheduled branches, bounded planner expansion, deadlines, cancellation and result history. The current profile allows one invocation per task. No model tokens are consumed.
+
 ## Functional requirements
 
 | ID | Phase | MVP acceptance check | Advanced feature | Future extension |

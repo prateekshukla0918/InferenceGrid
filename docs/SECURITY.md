@@ -21,6 +21,13 @@ The backend is for private local use. The full threat model below includes plann
 - Message APIs omit payloads. Only the owner can retrieve the full typed context. Logs and events use IDs, codes and timings, excluding claims, source text, secrets and provider exceptions. PostgreSQL still holds private structured findings. Deleting a draft removes its interaction records. Protect backups and the synthetic test database accordingly.
 - The demo rejects production configuration. Process isolation, remote worker authentication, distributed revocation and an independent public deployment review remain future work.
 
+## Phase 3 execution controls
+
+- Validate and revalidate at admission. Only current owner-scoped agent IDs with compatible versioned capabilities and tool grants are selectable. Recheck availability at claim preparation and delivery. A user cannot submit executable code, arbitrary result references, runtime mutations or a worker identity.
+- Bind each assignment to one live task, attempt and generation. Persist the winning result only under the workflow lock with a valid deadline. Stale, closed or cancelled work loses write authority. Signed sessions, trusted Origin, CSRF, per-user throttles and correlated errors cover start, cancellation, results and event history. Task and attempt lookups check the parent workflow and owner.
+- The scheduler permits four active runs, up to four local slots, 32 total nodes, 16 generated nodes, one approved expansion of at most three branches, 64 receipts and 128 KiB of context. Timeouts can only shorten the workflow window. Role and source checks apply again to generated work.
+- Run one API process. Do not use multiple Uvicorn workers or reload mode for in-flight jobs. Database guards protect stored results but local signals and semaphores do not coordinate hosts. Inspect interrupted runs using the [lifecycle procedure](WORKFLOW_LIFECYCLE.md). No public deployment review has been performed.
+
 ## Assets and boundaries
 
 Protect user identity, workflow inputs and outputs, repository content, worker authority, provider credentials, model usage and host capacity. An authenticated owner can still submit malicious input. A worker is a trusted process with limited grants. An agent's generated decisions, provider output, Redis entries, browser frames and repository contents are untrusted.

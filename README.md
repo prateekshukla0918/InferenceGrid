@@ -4,7 +4,7 @@
 
 InferenceGrid coordinates specialized agents through typed messages, a PostgreSQL registry and a versioned workspace. A local example reads two approved fixture files, checks each claim against the source and produces a report.
 
-**Phase 2 · Multi-agent collaboration.** The FastAPI control plane supports accounts, cookie sessions, owner-scoped drafts, agent management, capability discovery and read-only interaction history. The four agents use deterministic rules. Drafts stay in `CREATED`. Graph execution, workers, model calls, dashboards and benchmarks remain planned. See [progress and verification](PROGRESS.md) and the [roadmap](ROADMAP.md).
+**Phase 3 · Local DAG orchestration.** Submit an owned workflow, validate its dependencies and start a bounded AsyncIO execution. PostgreSQL records every task, physical attempt, dependency, message and state change. The six-task review runs three analyses concurrently and verifies their findings before synthesis. The four roles use deterministic rules. Distributed workers, real model inference and a dashboard remain planned. See [progress](PROGRESS.md) and the [roadmap](ROADMAP.md).
 
 ## Run locally
 
@@ -30,7 +30,22 @@ uv run --locked python scripts/smoke.py
 
 The script registers and signs in two generated users, verifies `/auth/me`, creates and reads a draft, checks foreign access, revises and deletes its own draft, then logs out and checks revocation. It leaves two synthetic accounts per run. Credentials stay in memory. Wait for the one-minute rate window if repeated runs return 429.
 
-### Run the four-agent example
+### Run the DAG review
+
+Use one API process. The local supervisor owns up to four active workflows. Set `IG_LOCAL_SLOTS` from 1 to 4 to limit simultaneous invocations across this process, default 4. Individual drafts use `limits.concurrency` from 1 to 4, default 2. A start returns immediately after queuing. Fetch status with `GET /api/v1/workflows/{workflow_id}`.
+
+```sh
+# Once the isolated test database is migrated, these run without an API server.
+IG_ENV=test uv run --locked python -m inferencegrid.orchestration.demo
+IG_ENV=test uv run --locked python scripts/dag_benchmark.py
+
+# In a separate terminal with the loopback API running
+uv run --locked python scripts/dag_smoke.py
+```
+
+The [demonstration](docs/DEMO_WORKFLOW.md) includes success, controlled failure, cancellation and expansion. These commands create synthetic accounts and durable test records. The live smoke script writes to the database of the running server. Read the [benchmark methodology](docs/BENCHMARKS.md) and [restart limitations](docs/WORKFLOW_LIFECYCLE.md) before interpreting results.
+
+### Replay the original Phase 2 collaboration example
 
 With the local cluster initialized, run these commands from the repository root. The API server can be stopped.
 
@@ -78,7 +93,7 @@ The [architecture diagrams](docs/ARCHITECTURE.md) show the proposed control, dat
 | Area | Baseline |
 | --- | --- |
 | Control plane | Python 3.12, FastAPI, Pydantic, Uvicorn and AsyncIO |
-| Scheduling and agents | Typed agent messages and bounded templates today, local DAG scheduling planned for Phase 3 |
+| Scheduling and agents | Kahn validation, a ready heap, durable joins, bounded AsyncIO execution and typed agent messages |
 | Storage and dispatch | PostgreSQL 17, SQLAlchemy and Alembic today, Redis Streams planned for Phase 4 |
 | Inference | Test-only echo adapter today, local model inference planned for Phase 5 |
 | Dashboard | React, TypeScript, Vite, pnpm and WebSockets with REST replay |

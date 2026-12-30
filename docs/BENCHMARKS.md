@@ -1,6 +1,42 @@
 # Benchmark protocol
 
-**All experiments are pending.** Phase 0 defines how to measure the platform. There are no throughput, reliability, memory or latency results. The numbers below specify workload inputs and sampling decisions only.
+## Phase 3 controlled local comparison
+
+Measured on 30 December 2026 at clean commit `9e85260d600f9487b20d52d3d2113aa10b0a2f47`. The host reported Apple M3, eight cores, 8 GiB, arm64 macOS 27.2.1 build 26B131, battery power, approximately 193 GiB free disk and 5,936 MiB swap in use both before and after sampling. Other applications and thermal conditions were uncontrolled. This is a small development measurement.
+
+The harness used Python 3.12.16, native PostgreSQL 17.12 over the local Unix socket, one process with three available slots, the default three-connection pool with one overflow connection, and `uv.lock` SHA-256 `a051d9ed5bbf86872a7b13d2405d04a06327580378c68a535f7f1e38388733b3`. The [six-task review](DEMO_WORKFLOW.md) uses rule-based agents and a fixed 50 ms asynchronous wait per invocation. There are no model calls, distributed workers or retries.
+
+```sh
+mkdir -p benchmark-runs/phase3
+IG_ENV=test uv run --locked python scripts/dag_benchmark.py > benchmark-runs/phase3/results.json
+```
+
+The test profile is mandatory. One synthetic account and twelve workflows are retained. One unmeasured warm-up per configuration precedes five measured pairs. Pair order alternates, beginning with one slot. One workflow is submitted at a time. All ten measured runs completed with six unique winners and equivalent evidence outcomes. The paired elapsed times below are in milliseconds.
+
+| Pair | One slot | Three slots |
+| --- | ---: | ---: |
+| 1 | 506.05 | 349.72 |
+| 2 | 496.32 | 347.07 |
+| 3 | 500.42 | 347.94 |
+| 4 | 496.27 | 347.95 |
+| 5 | 485.08 | 347.85 |
+
+| Median of five runs per configuration | One slot | Three slots |
+| --- | ---: | ---: |
+| Workflow elapsed (ms) | 496.319 | 347.941 |
+| Successful tasks per run | 6 | 6 |
+| Peak concurrent invocations | 1 | 3 |
+| Initial readiness and claim transactions (ms) | 14.982 | 23.148 |
+| Mean READY-to-claim wait per task (ms) | 42.010 | 6.056 |
+| Python process CPU (ms) | 158.898 | 136.711 |
+
+Elapsed time uses `perf_counter` from admission through supervisor completion, excluding account setup, draft creation and final inspection. The scheduling timer covers initial readiness plus heap removal and claim transactions including connection and lock waits. It excludes capacity waits, handler work and dependency updates inside settlement. It is a partial measure of scheduler overhead. Queue wait uses PostgreSQL timestamps. `process_time` includes client code and threads, excluding the database process. The Python harness reached 102.86 MiB peak RSS across the entire experiment, measured with `getrusage`. Per-configuration memory differences cannot be inferred.
+
+Three slots reduced median elapsed time by about 29.9% on this workload. Queue waiting fell while measured claim overhead increased. Only the three analysis branches can overlap. Five samples per configuration cannot support tail, production scalability, CPU parallelism or model inference claims.
+
+## Future benchmark plan
+
+The remaining sections specify the larger Phase 8 experiments. They have not been run.
 
 ## Reproducibility manifest
 

@@ -1,6 +1,45 @@
 # Autonomous Repository Intelligence
 
-## Working Phase 2 review
+## Phase 3 flagship demonstration
+
+After completing the [local setup](../README.md), run the following from the repository root. No HTTP server is needed for these four scenarios.
+
+```sh
+sh scripts/postgres.sh status || sh scripts/postgres.sh start
+uv sync --locked
+IG_ENV=test uv run --locked alembic upgrade head
+IG_ENV=test uv run --locked python -m inferencegrid.orchestration.demo
+```
+
+The command requires the isolated test profile and emits four JSON records. Each scenario creates a fresh synthetic account, four pinned agent definitions and a workflow. Data remains available in the test database. Only the two bundled files may be read. The agents use deterministic rules and never run instructions from the files.
+
+```mermaid
+flowchart LR
+    P[Planner] --> A[Architecture]
+    P --> D[Dependencies]
+    P --> F[Performance]
+    A --> V[Evidence verification]
+    D --> V
+    F --> V
+    V --> S[Synthesis]
+```
+
+The planner releases three independent tasks in one commit. The demonstration places a three-party barrier at the invocation boundary. Each branch must hold a slot before any proceeds. PostgreSQL parent finish times and child claim times independently verify the join in the tests. Only the scenario hooks introduce a controlled fault or wait. The graph, claims and outcomes go through the ordinary execution services.
+
+### Observed runs
+
+| Scenario and local workflow | Disposition | Durable records |
+| --- | --- | --- |
+| Success `99ddb6c6-e2c1-4757-94eb-59559b6775cb` | COMPLETED, all six succeeded | 7 edges, 6 attempts, 26 messages, 49 events, revision 6 |
+| Failure `bdebc2e5-8fd8-4c29-ad5e-ffd636ab631d` | FAILED, dependencies branch failed, architecture and performance succeeded, verification and synthesis skipped | 4 attempts, 15 messages, 34 events, revision 3 |
+| Cancellation `19aaf233-3f02-42e9-a1ba-cd8105e3951e` | CANCELLED after the three branches entered, plan retained and five nodes cancelled | 4 attempts, 10 messages, 30 events, revision 1 |
+| Expansion `59a516cb-5246-454c-bfd6-67177bab0739` | COMPLETED after the planner added three approved analysis nodes and connected the waiting join | 8 edges, 6 attempts, 26 messages, 50 events, revision 6 |
+
+The report verified `component = ledger-reader` at `service.ini:2` and `postgresql==17` at `dependencies.txt:1`. “The fixture establishes a performance guarantee.” remained unresolved. No measured performance evidence exists in the fixture. The complete and expanded runs both returned `deterministic-rules`. Workflow, attempt and finding IDs change with each run.
+
+For an end-to-end HTTP check, start `IG_ENV=test uv run --locked python -m apps.api.main` and run `uv run --locked python scripts/dag_smoke.py` in a second terminal. It creates two accounts, registers owner agents, validates, queues, replays the start, polls completion and checks all attempts, event history and foreign denials. The [benchmark](BENCHMARKS.md) uses the same six-node static graph without a barrier so a single slot can complete it.
+
+## Original Phase 2 review
 
 Run from the repository root with Python 3.12, uv and native PostgreSQL 17. The [initial setup](../README.md) creates the private cluster and test settings. This is the small, single-process path for the 8 GB Apple M3. It needs no API server, Redis, container VM, GPU or model service.
 

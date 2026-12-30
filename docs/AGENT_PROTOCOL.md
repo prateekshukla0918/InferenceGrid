@@ -1,5 +1,17 @@
 # Agent protocol v1
 
+## Scheduled local profile · Phase 3
+
+The scheduler extends the typed local envelope with `task.assign` for an admitted node. The payload binds a physical attempt UUID, the frozen `Task`, ordered direct parent UUIDs and generation depth. The envelope `task_id` is now the logical task UUID. The bus requires a matching live attempt, generation, deadline, workflow correlation, assigned agent, exact task input and durable parents. A Phase 2 direct submission cannot enter a scheduled run.
+
+The host mediates assignments through the pinned coordinator identity. A graph without a planner uses its first eligible definition as the local address for replies. This conveys no expansion rights. The first assignment for a root has no cause. A dependent assignment references its last accepted parent result and names **all** required parents. The bus requires their complete set of successful receipts. The child gets its own deadline within the workflow window. Replies preserve its deadline and causal chain.
+
+An ordinary task exchanges assignment, acceptance, context update and result. Verification adds a request and response. Six tasks with one verification cost 26 messages. Admission reserves room conceptually for expansion and rejects any template above 64 messages before queueing. Thus the 32-node structural bound can be tightened by the message budget. An exception can produce a sanitized failure. Cancellation and timeouts are authoritative workflow and task events even when there is no remaining delivery window.
+
+Multi-source verification carries one analysis UUID and a bounded list of additional analysis UUIDs. Inputs derive from graph edges. Synthesis uses those same keys plus the verifier key. Detached role inputs are read under grants before execution. For a stale base revision the host explicitly rereads every consumed entry and checks that the destination is unused. It may then rebase a disjoint append. Changed inputs or an occupied destination reject the result. The bus still checks the latest revision inside the transaction.
+
+The planner may return its approved `expand` topics once. The scheduler admits only whitelisted analysis branches at depth one. No worker endpoints, distributed retries or peer sockets are involved.
+
 ## Implemented local profile · Phase 2
 
 The [local engine](ARCHITECTURE.md) uses `inferencegrid.protocols.agents.Envelope` and the envelope fields in the table below. Every local message has a `task_id`, including discovery and cancellation. It identifies one interaction in an owned workflow. It does not identify a scheduled task or execution attempt. The host supplies the authenticated local actor separately and checks its active revision on every submission. A message cannot grant authority.

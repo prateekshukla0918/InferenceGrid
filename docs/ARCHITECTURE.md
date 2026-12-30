@@ -1,6 +1,23 @@
 # System architecture
 
-## Implemented through Phase 2
+## Phase 3 local execution
+
+One FastAPI process owns a lifespan-managed `Supervisor`. A run is the same owned workflow row created by the draft API. Nine application tables now cover the catalog, workflow, message exchange, graph, attempts and events. The [demo](DEMO_WORKFLOW.md) uses the same admission and execution services as the API.
+
+1. **Validate.** `Graph` rejects duplicate keys, invalid endpoints, repeated edges and self-links. `topology` builds parent and child lists, copies the incoming counts and repeatedly removes a zero-count node using a deque. Each outgoing edge reduces one count. A nonempty remainder proves a cycle. Kahn's algorithm takes `O(V + E)` time and space, excluding schemas, database queries and selection. Disconnected components are legal.
+2. **Admit.** Lock the owned draft, verify the ETag and command identity, validate capabilities and pin the approved source, agent revisions, typed inputs, limits and output contracts. A transaction-scoped PostgreSQL advisory lock serializes the four-run capacity check across admissions. Commit QUEUED and immutable task specifications before launching the coordinator. A failed request never starts a background job.
+3. **Claim.** Only roots initially become READY. The heap orders by descending integer priority, ascending ready time and ascending persisted task UUID. A generation is queued once. Choose and reserve capacity before creating an invocation task. A guarded database update checks workflow, task ID, generation, remaining count and READY state. Only the winner creates an attempt. Ties are reproducible for fixed persisted IDs. Different runs receive fresh UUIDs.
+4. **Invoke.** Resolve the pinned member against current availability. Deliver the assignment through [the local bus](AGENT_PROTOCOL.md), collect the exact authorized input keys and release the database connection. Each handler gets a private read view and restricted tools. No session is shared across concurrent coroutines. The workload overlaps asynchronous waits. It provides no multicore speedup guarantee for Python CPU work.
+5. **Settle.** Under the workflow lock, verify the live generation, attempt, immutable spec and database deadlines. Commit typed output, receipt chain, context, winning attempt, state counts and events together. Each newly successful task touches its pending children using the dependency index. A mandatory join enters the heap only on a decrement to zero. A failed parent skips descendants transitively. See the [state machine](WORKFLOW_LIFECYCLE.md) for terminal precedence.
+6. **Expand.** Only a pinned root planner can return the approved topic template once. Reserve deterministic identities at admission so consumers have fixed input keys. At settlement recheck authority, grants, live budget, distinct keys, limits, endpoints and cycles on the combined graph. Insert new tasks, outgoing edges and prerequisites for pending verifier joins before releasing the planner's children. The original graph remains unchanged. Failed validation rolls back the entire publication.
+
+### Costs and limits
+
+A heap push or pop is `O(log V)`. Per-run heap storage is `O(V)`. Across static execution the pure bookkeeping costs `O(E + V log V)` with indexed adjacency traversal. A planner expansion revalidates in `O(V + E)`. Actual wall time includes SQL round trips, row locks, role checks and commit latency. The current bus revalidates bounded receipt history on each delivery, up to quadratic total work in the message count. Context rewrites are capped at 128 KiB. See [measurements](BENCHMARKS.md).
+
+Four active runs and four process slots are upper bounds. Workflow concurrency defaults to two. One coordinator fills only available slots, with no coroutine per pending vertex. Priority applies within a workflow to work known ready at each dispatch. There is no preemption or global priority ordering. A low priority task can wait behind higher priority arrivals. Finite expansion, a fixed deadline and no automatic retries bound that wait. The semaphore limits capacity without promising fairness across workflows.
+
+## Phase 2 collaboration retained for compatibility
 
 FastAPI handles accounts, signed sessions, owner-scoped drafts, agent configuration, discovery and read-only collaboration history. Six application tables preserve the registry, original drafts, receipts and events. The collaboration host runs in-process on a pinned test-mode draft, with no change to workflow lifecycle state.
 

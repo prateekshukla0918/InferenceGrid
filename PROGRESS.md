@@ -2,13 +2,57 @@
 
 ## Phase 3 · Local DAG orchestration
 
-**In progress.** Started from synchronized `82db4d3`. The existing 64 tests, static checks, documentation checker, schema checks and dependency audit passed before editing.
+**Phase 3 complete · 30 December 2026.** Started from synchronized `82db4d3`. The existing 64 tests, static checks, documentation checker, schema checks and dependency audit passed before editing. Repository-local Git authorship was preserved.
 
 ### Verified milestones
 
 1. **Graph and persistence** — Implemented adjacency lists, Kahn validation, deterministic heap order, guarded expansion and local state transitions. Applied additive `0004` to both PostgreSQL databases with no drift. All 80 tests passed. An isolated schema preserved populated `0003` data through upgrade, downgrade and re-upgrade. The original Phase 2 example still has 17 messages and four context revisions. Next, connect the task and attempt records to bounded local execution and the agent protocol.
 2. **Local orchestration** — `5b6d7e7` and `6ae882f` passed [hosted checks](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52720685423). Added claim-bound assignments, scoped concurrent agent inputs, atomic context publication and planner expansion, incremental join release, cancellation and failure handling. All 92 tests passed. The DAG command exercised completion, independent branch failure, cancellation and generated branches with three overlapping analysis slots. Next, expose the authenticated execution API and verify live HTTP behavior.
 3. **API and measurement** — `246fec4`, `074549e` and `d529d77` passed [hosted checks](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52721837023). Added authenticated admission, status, history, attempt inspection, results and cancellation with a lifespan-managed supervisor. Live loopback execution completed six tasks and denied the second owner. All 106 tests passed, including the 64 prior cases with the obsolete OpenAPI prohibition updated to require only the authenticated start route. The benchmark pilot completed five measured pairs. Next, repeat the benchmark on the clean commit, record results and finish documentation and hosted verification.
+4. **Published execution API and benchmark** — `d9eedc0` and `9e85260` passed [hosted verification](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52722720403). All 13 [job steps](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52722720403/job/163172247819) succeeded. Final documentation records local execution, observed evidence and performance, interview questions and the Phase 4 boundary.
+
+### Verification record
+
+- **Regression and static checks** — 32 unit and 74 PostgreSQL integration tests passed, 106 total. The previous 64 test cases remain, with the health/OpenAPI check changed from forbidding all start routes to requiring exactly one authenticated start operation and no internal controls. Ruff lint and formatting passed on 107 files. Strict mypy checked 73 source files. The documentation checker covered 33 Markdown files, nine JSON examples, 26 requirements and three lifecycle maps. Actionlint passed. The locked dependency audit reported no known vulnerabilities or adverse project statuses in 46 packages.
+- **Storage** — Both databases reached `0004` without schema drift. Rollback-only schemas verified clean migration cycles and populated upgrades. Revision `0003` users, agents, capabilities, workflows, context and messages survived. All three prior migration files remain unchanged. No development or test database was reset.
+- **Execution** — The [four scenarios](docs/DEMO_WORKFLOW.md) ran again on the published code. The static review completed with 6 attempts, 26 messages, 49 events and 6 context revisions. Controlled failure preserved independent branches, cancellation retained only the planner output and expansion added three authorized branches. The tests verified all child claims followed successful parents, concurrent duplicate claims had one winner, rollback preserved the previous graph and late output could not overwrite cancellation.
+- **HTTP** — Live loopback readiness and 28 HTTP operations were inspected. The original two-account smoke test passed. Workflow `d436815c-1fbe-4fc7-8903-a07338aa63dd` completed via the live API with six successful attempts and 49 events. The second account could not start, cancel or inspect the run. A repeated start key did not duplicate execution.
+- **Benchmark** — At clean `9e85260`, five alternating measured pairs on an Apple M3 showed median elapsed times of 496.319 ms for one slot and 347.941 ms for three slots. The [measurement record](docs/BENCHMARKS.md) covers the 50 ms simulated wait, queue times, claim overhead, process CPU and memory limitations. The measurements apply only to this synthetic local workload.
+- **Publication** — The implementation and benchmark are on main. Use `git log --oneline 82db4d3..HEAD` to identify the final documentation commit, `git rev-parse HEAD origin/main` and `git ls-remote origin refs/heads/main` to compare tips, and `git rev-list --left-right --count main...origin/main` to check divergence. See the [hosted run history](https://github.com/prateekshukla0918/InferenceGrid/actions/workflows/backend.yml).
+
+### Reproduce locally
+
+Use the [first-time setup](README.md) if the private cluster has not been provisioned. The demonstration, tests, benchmark and HTTP checks retain synthetic records in the test database.
+
+```sh
+sh scripts/postgres.sh status || sh scripts/postgres.sh start
+uv sync --locked
+uv run --locked alembic upgrade head
+IG_ENV=test uv run --locked alembic upgrade head
+uv run --locked alembic current
+uv run --locked alembic check
+IG_ENV=test uv run --locked alembic current
+IG_ENV=test uv run --locked alembic check
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked mypy
+uv run --locked python scripts/check_docs.py
+uv run --locked pytest -q tests/unit
+IG_ENV=test uv run --locked pytest -q tests/integration
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9 .github/workflows/backend.yml
+uv audit --locked
+IG_ENV=test uv run --locked python -m inferencegrid.orchestration.demo
+IG_ENV=test uv run --locked python scripts/dag_benchmark.py
+IG_ENV=test uv run --locked python -m apps.api.main
+```
+
+While the server is running, execute `uv run --locked python scripts/smoke.py` and `uv run --locked python scripts/dag_smoke.py` in a second terminal. Stop the API with Ctrl+C.
+
+### Limits and handoff
+
+The scheduler runs in one process, with one physical attempt per task, deterministic role implementations, a single approved expansion template, a 64-message budget and a four-slot process ceiling. The original Phase 2 command remains available for compatibility. A hard interruption may leave durable nonterminal state. Inspect and cancel abandoned runs following the [lifecycle guide](docs/WORKFLOW_LIFECYCLE.md). No automatic recovery, distributed delivery or model inference is claimed.
+
+**Stop at Phase 3.** After separate authorization, Phase 4 should introduce authenticated worker identities, transactional dispatch, Redis Streams delivery, leased generation claims, heartbeats, reclamation and duplicate, stale-worker and shutdown tests.
 
 ## Phase 2 · Multi-agent collaboration
 

@@ -1,3 +1,3 @@
 # Persistence
 
-The [PostgreSQL schema](../../../docs/DATABASE.md) stores accounts, drafts, events, agent revisions, capabilities and messages. Context lives on the owned workflow. Alembic revision `0003` is required. Budget reservations, worker attempts and dispatch records remain future work.
+The [PostgreSQL schema](../../../docs/DATABASE.md) stores accounts, workflows and their context, events, agent revisions, capabilities, messages, tasks, dependencies and local execution attempts. Alembic revision `0004` is required. Remote worker leases and dispatch records remain future work.

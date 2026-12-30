@@ -1,5 +1,31 @@
 # Interview guide
 
+## Phase 3 implementation questions
+
+**What does a DAG express?** A directed edge A → B means B requires successful completion of A. No directed cycle may exist. Disconnected components can run independently. In a diamond, both branches must finish before the join.
+
+**How does Kahn's algorithm detect a cycle?** Store outgoing adjacency lists and incoming counts. Start a deque with all zero-count vertices. Remove each vertex and decrement the counts of its children. A child reaching zero joins the deque. If fewer than V vertices are removed, a cycle blocks the remainder. A blocked vertex need not itself lie on the cycle. The order is a valid topological ordering. Each vertex and edge is visited once, so time and space are `O(V + E)`.
+
+**Why separate validation and readiness?** Topological order proves a possible order before any side effects. Runtime readiness depends on committed success. A child's durable count drops once for each winning parent. Failed prerequisites cause skips. The scheduler reads only affected outgoing edges when settling a node.
+
+**Why use a heap?** A heap can efficiently choose the highest-priority ready task. The key is negative priority, ready timestamp, then UUID. Push and pop cost `O(log V)`. A high-priority blocked task never enters the heap. The queue is local to one run. Low priorities can wait until higher-priority work drains. Limits on growth and time bound that wait.
+
+**What does AsyncIO contribute?** A coroutine yields at an await so another can make progress. Database waits, controlled delays and threaded file reads can overlap. CPU-bound Python does not automatically run on several cores. The process semaphore applies backpressure before creating an invocation. A separate workflow limit bounds each run. The test barrier verifies overlap without assumptions about elapsed time.
+
+**Why distinguish tasks and attempts?** A task is the logical request. An attempt is a timed claim with its own identity, generation and disposition. A waiting task has zero attempts. Local execution allows one. A deferred winner reference and unique indexes keep two physical executions from both becoming authoritative.
+
+**Where are the transaction boundaries?** Admission commits frozen specifications and dependencies before dispatch. Claims commit before executing user work. A fresh transaction checks the same live generation and deadline, writes results and context and releases children. No long-lived agent invocation holds a database session. The browser reads the committed event sequence.
+
+**How does optimistic concurrency work here?** Draft writes use quoted ETags. Concurrent context writers carry their observed revision. Rebase a stale append only after proving the destination is empty and all input keys retain the same immutable values. Row locks serialize the final check and update. The per-task winner separately protects logical completion.
+
+**What happens if two requests start the same workflow?** Lock the row, compare the workflow-scoped key and original revision digest, and allow only CREATED to queue. One request creates tasks. A matching replay returns current status and a different command conflicts. A capacity lock limits concurrent admissions of different workflows.
+
+**How do failures and cancellation race with success?** Mark blocked descendants SKIPPED. Fail-fast also cancels other unfinished work. Continue-independent preserves unrelated successes but still fails the run. A cancellation that commits first revokes publication authority. An accepted success remains in history. Cooperative cancellation stops local coroutines, while database guards reject a late result even if the computation ignored the signal.
+
+**How can a graph grow safely?** Reserve identities for a small planner template. Validate the complete proposed graph under the workflow lock, check current permissions, bound depth, size and message cost, and allow new prerequisites only on waiting joins. Commit expansion and planner output together. A competing stale completion cannot add a second copy.
+
+**Why own this scheduler and defer distribution?** Owning readiness, queue ordering and transactional guards makes each invariant inspectable. A local heap, semaphore and cancellation signal are process state. Multiple hosts need authenticated claims, delivery reconciliation, leases and stale-worker fencing. Those requirements are separate Phase 4 work.
+
 ## Phase 2 implementation questions
 
 **How is an agent different from an ordinary service?** Both can be typed software components. Here an agent has a registered role, version, capabilities, constraints and authority to contribute to an exchange. The planner can propose allowed work. A host service decides whether it is permitted. None of this requires a model.

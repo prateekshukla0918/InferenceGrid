@@ -1,6 +1,6 @@
 # Development roadmap
 
-Phases 0–2 cover the architecture, authenticated backend and local collaboration engine. See [verification and delivery status](PROGRESS.md) for the published milestones and CI results. Phases 3–9 remain planned. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
+Phases 0–3 cover architecture, the authenticated backend, agent collaboration and single-process DAG execution. See [verification and delivery status](PROGRESS.md) for publication and CI results. Phases 4–9 remain planned. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
 
 ## Phase 0 · Architecture and project initialization
 
@@ -36,7 +36,7 @@ Phases 0–2 cover the architecture, authenticated backend and local collaborati
 - **Tasks** — Implement the independent scheduler, graph and attempt tables, actual start/validate/status/cancel/results contracts, priority ordering, concurrent local runner, template expansion, budget counters and lifecycle events. Enforce structural limits now and define the P5 token admission hook.
 - **Tests** — Cycle rejection, diamond joins, priorities, slot limits, simultaneous parent commits, expansion rollback, cancellation races and both failure policies.
 - **Acceptance** — A valid fixture graph reaches one terminal outcome with no premature join or cap violation. A rejected graph launches no work.
-- **Exit** — Repeat tests with one and two slots and a controlled clock. Preserve the same state contract for remote claims.
+- **Exit** — Verify one- and two-slot limits with synchronization barriers, deadline equality guards, the four deterministic [scenarios](docs/DEMO_WORKFLOW.md), live authenticated API and the [one/three-slot comparison](docs/BENCHMARKS.md). Preserve the state contract for future remote claims. Stop after publication. Phase 4 requires separate authorization.
 
 ## Phase 4 · Distributed worker system
 

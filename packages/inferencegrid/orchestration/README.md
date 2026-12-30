@@ -1,3 +1,3 @@
 # Workflow orchestration
 
-Own graph validation, readiness, priority, retry timers and state transition rules. Keep ordering deterministic under a supplied clock. Route local and distributed execution through the same transition guards.
+`graph` validates DAGs and orders ready generations. `admission` freezes scoped specifications. `execution` owns transactional transitions, `exchange` mediates typed agent traffic and `runner` supervises bounded local invocations. The [example](../../../docs/DEMO_WORKFLOW.md) includes four scenarios. Retry scheduling and distributed execution remain deferred.

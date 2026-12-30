@@ -1,10 +1,16 @@
 # Workflow, task and attempt lifecycle
 
-Proposed state contract for the [scheduler](ARCHITECTURE.md). One workflow identifies one run, one task identifies one logical unit of work, and an attempt identifies one physical execution. A Redis delivery may create zero attempts. Retries create new attempts for the same task.
+State contract for the [scheduler](ARCHITECTURE.md). A workflow identifies one run, a task identifies one logical unit of work and an attempt identifies one physical execution. Phase 3 implements local execution. References to distributed leases, workers, retries, checkpoints and dispatch below describe the future profile.
 
 The following tables are exhaustive. Every unlisted edge is invalid. A replay of an already accepted command with identical identity and content returns the recorded disposition without a second transition or event. Other illegal commands return `409 INVALID_TRANSITION`. Internal races reload state and re-evaluate eligibility.
 
-Phase 1 exposes the state names as typed enums. Only initial creation in CREATED, revision-checked editing within CREATED and deletion of an unstarted record are implemented. Deletion is a storage operation. No execution transition is enabled.
+### Current local profile
+
+- `lifecycle.py` defines the allowed workflow, task and attempt edges. All listed workflow edges are enabled. Local tasks omit RETRY_WAIT and local attempts omit LOST. Each local claim allocates ordinal one and a generation. There are no automatic retries, leases or checkpoints. Only CREATED supports PATCH and DELETE.
+- The start key is scoped to the workflow. Replaying the same key with the same original ETag returns current status. Changing either after admission conflicts. Repeated cancellation returns current status without a second cancellation event.
+- The database clock after locking governs admission, claims and settlement. The workflow deadline begins when queued. The earlier of the workflow deadline, role timeout and node timeout caps each attempt. At equality authority expires. A late commit rolls back the proposed patch. A workflow timeout fails the run and cancels unfinished nodes. A task timeout closes TIMED_OUT and applies the failure policy.
+- On cancellation the owner takes the workflow lock, persists CANCELLING and closes waiting tasks. The post-commit signal cancels local coroutines. The supervisor drains them, closes running attempts and finalizes CANCELLED. Prior successes survive. A racing result that loses authority is rejected. Built-ins cooperate with cancellation. AsyncIO cancellation cannot forcibly terminate an unrelated external operation, a running thread or code that suppresses cancellation. The remote-worker grace policy below is deferred.
+- Graceful application shutdown closes unfinished runs with `LOCAL_INTERRUPTION` unless cancellation already won. An abrupt kill can leave QUEUED, RUNNING or CANCELLING rows with no live local supervisor. After confirming the original process has exited, inspect active state filters, deadlines, events and attempts. A stale run still consumes admission capacity. Its owner can cancel it in the restarted API and submit a fresh draft. A restart never infers success or automatically resumes work. Full recovery belongs to Phase 6.
 
 ## Workflow
 
@@ -66,7 +72,7 @@ Claiming immediately creates a RUNNING attempt with a unique ID, ordinal, worker
 - **Serialization.** Use short PostgreSQL transactions. Lock workflow first, then affected tasks in ID order, attempts, worker and associated records in a consistent order. Re-read state, generation, active attempt ID, worker incarnation, lease and expected revision after locks. A zero-row conditional update is a conflict, never implicit success. Commit outcome, slot release, budget settlement, events and any generated dispatch intent together. No network or model call holds these locks.
 - **Ambiguous success.** If the commit response is lost, look up the same attempt and canonical result digest. An identical accepted result yields the existing receipt. A different digest or old attempt cannot overwrite the winner. Acknowledge only after a durable disposition. This guarantee covers database effects. Repeated external requests require separate idempotency.
 
-## Restart procedure
+## Planned distributed restart procedure
 
 1. A restarted worker registers a fresh incarnation. It cannot renew another incarnation's leases. The reconciler inspects pending deliveries and independently scans expired database leases. Treat a stale heartbeat as a warning until lease expiry.
 2. A restarted orchestrator reads current rows, the latest consistent checkpoint revision and later events. Current rows win. Recompute ready sets, remaining bounds, due retries, cancellation grace and terminal predicates under lock. Never reset a counter or infer success from an acknowledgement.

@@ -141,3 +141,23 @@ Status for ADR-001 through ADR-010 — accepted for design in Phase 0, pending i
 - **Disadvantages** — Operations on one workflow serialize. Rechecking up to 64 receipts and rewriting bounded JSONB would be costly for long histories. Deleting a draft removes its evidence.
 - **Trade-off** — Accept a single local host, a fixed demonstration sequence and a maximum of one delegation edge under the design ceiling of three. Keep the demo transaction short by restricting tools to two small local reads.
 - **Revisit when** — Phase 3 adds executable tasks and Phase 4 needs authenticated worker assignments, durable dispatch and retry semantics. Remote or slow provider work must run outside database locks.
+
+## ADR-015 · Incremental local scheduling
+
+- **Context** — Admission needs cycle rejection, bounded concurrency and durable mandatory joins on a small local machine.
+- **Selected approach** — Validate with Kahn's algorithm. Persist incoming counts and indexed edges. Use one priority heap per workflow and an application-wide semaphore. A supervised coroutine fills available slots after commit.
+- **Alternatives considered** — Scan the full graph after each completion, create every coroutine in advance or delegate execution to an external scheduler.
+- **Advantages** — Pending work consumes no invocation slot. Each successful parent releases its own edges. Readiness, claims and winner decisions can be tested separately.
+- **Disadvantages** — Per-workflow locking serializes short writes. The heap and signals do not survive process exit. There is no global priority ordering.
+- **Trade-off** — Bound the number of local runs, slots, messages and generated nodes. Preserve the execution contracts needed for authenticated remote claims later.
+- **Revisit when** — Phase 4 introduces workers or measured queue delay justifies a different fairness policy.
+
+## ADR-016 · Commit authority and planner expansion
+
+- **Context** — Concurrent completions can race with cancellation, shared context and changes to a join.
+- **Selected approach** — Use one run per workflow and one logical result per task. Bind the result to a current attempt, validate the observed inputs under lock and commit the scoped patch, receipts, graph expansion and readiness changes together. Permit a single bounded review template.
+- **Alternatives considered** — Let agents write the graph, merge stale patches blindly or hold the workflow lock throughout execution.
+- **Advantages** — The outcome is attributable. A failed proposal rolls back without releasing descendants. Late output cannot displace a terminal winner.
+- **Disadvantages** — A long transaction or large context would increase contention. Template growth and message budgets restrict executable graph size.
+- **Trade-off** — Keep structural limits from Phase 0 and the stricter local Phase 2 message ceiling. One local attempt is allowed. There is no automatic crash replay.
+- **Revisit when** — Distributed retry, recovery, larger sources or model turns require additional admission budgets and reconciliation.

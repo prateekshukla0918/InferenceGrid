@@ -14,7 +14,7 @@ Every request gets a short-lived async session with commit or rollback before re
 
 ## Implemented in revisions 0002 and 0003
 
-An upgrade from `0001` keeps users, session epochs and workflow IDs. Run `uv run --locked alembic upgrade head` for development and repeat with `IG_ENV=test` for the test database. Check both with `alembic check`. Readiness requires `0003`. Six application tables are present at head.
+An upgrade from `0001` keeps users, session epochs and workflow IDs. Run `uv run --locked alembic upgrade head` for development and repeat with `IG_ENV=test` for the test database. Check both with `alembic check`. Six application tables were present at `0003`.
 
 | Storage | Integrity and access path |
 | --- | --- |
@@ -27,6 +27,20 @@ An upgrade from `0001` keeps users, session epochs and workflow IDs. Run `uv run
 The delegation receipt is the assignment record. Evidence belongs to the typed result and context. There are no task or attempt rows. The [protocol](AGENT_PROTOCOL.md) explains replays and write conflicts. A workflow row lock serializes validation and the revision increment. A transaction savepoint rolls back a rejected delivery, including its receipt. Caller commit controls durability.
 
 Deleting a draft cascades its messages and events and removes the context. Account and agent revisions persist. There is no automated expiry of stored records. Treat payloads and the database as private. A downgrade removes Phase 2 data. Tests exercise rollback in an isolated schema, including an upgrade of populated `0001` tables.
+
+## Implemented in revision 0004
+
+`0004_local_dag_execution` upgrades existing `0003` databases in place. It replaces the draft-only state check and adds workflow start key and digest, correlation, queue/start/deadline/cancel/finish times, outcome, generated count and a task-state count map. A state/deadline index supports inspection of unfinished runs. The authored graph, limits and policy are frozen by the CREATED mutation guard. The existing draft and interaction records remain readable.
+
+| New table | Local guarantees |
+| --- | --- |
+| `workflow_tasks` | UUID per logical node, unique workflow/key, owner-bound workflow and agent FKs. An immutable JSONB spec stores the typed input, required skills, tool scope, timeout, role, priority and depth. Mutable state includes remaining dependency count, revision, ready generation, timestamps, error, result digest and winner. A state index supports closure and inspection. |
+| `task_dependencies` | Composite workflow/parent/child PK, no self-edge and both endpoints bound to that workflow. The primary index supports child release and the reverse index supports prerequisite inspection. |
+| `execution_attempts` | Attempt UUID, logical task FK, ordinal, generation, deadline, start, finish, revision, disposition and safe error. Unique per task/ordinal and task/generation. Partial unique indexes enforce at most one live and one successful attempt. The deferred composite winner FK points back to the same task. |
+
+All transitions lock the workflow first. A conditional READY update and generation check fence claims. The attempt, winner, scoped patch, event sequence and affected dependency counts commit together. A rejected transaction publishes no new output. Timings use UTC. Event sequence defines the authoritative order. Only unused drafts can be deleted. Retain run records and results with the workflow pending future retention policy.
+
+Use `alembic upgrade head` through the locked environment. Readiness expects `0004`. The downgrade first restores the CREATED-only guard, so it refuses an executed database. Use rollback-only scratch schemas to test that path. The populated migration test verifies users, agent revisions, capabilities, workflows, context revision and message identity across the round trip.
 
 ## Proposed full schema
 

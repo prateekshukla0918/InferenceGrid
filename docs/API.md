@@ -2,7 +2,7 @@
 
 ## Implemented accounts and drafts
 
-The first two sections describe the running API through Phase 2. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
+The implementation sections describe the running API through Phase 3. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
 
 | Method and path | Request and authorization | Response |
 | --- | --- | --- |
@@ -13,16 +13,16 @@ The first two sections describe the running API through Phase 2. Paths are relat
 | GET `/auth/me` | Valid cookie | 200 session view including CSRF token and expiry |
 | POST `/auth/logout` | Cookie, Origin and CSRF token when signed in | 204 and revoke all sessions. Missing cookie also returns 204. Invalid supplied credentials return 401. |
 | POST `/workflows` | Signed-in write, `Idempotency-Key` and `Create` | 201 `Detail` with Location and ETag, 200 identical replay, 409 conflicting replay |
-| GET `/workflows` | User, `limit`, `cursor` and optional `state=CREATED` | 200 `Page<Summary>`, invalid or foreign cursor 400 |
+| GET `/workflows` | User, `limit`, `cursor` and optional workflow `state` | 200 `Page<Summary>`, invalid or foreign cursor 400 |
 | GET `/workflows/{workflow_id}` | Owner | 200 `Detail` and ETag, absent or foreign 404 |
 | PATCH `/workflows/{workflow_id}` | Owner write with `If-Match`, nonempty subset of `Create` | 200 updated `Detail` and incremented ETag |
 | DELETE `/workflows/{workflow_id}` | Owner write with `If-Match` | 204, remove unstarted draft and its events |
 
 - Send `Origin: http://127.0.0.1:8000` by default on register, login and cookie-authenticated writes. Include `X-CSRF-Token` from the login or me response on authenticated writes. Passwords must have 12–128 characters and at most 256 UTF-8 bytes. Errors follow the envelope below.
-- `Summary = {id,name,state,provider_mode,revision,created_at}`. `Detail` adds `graph,limits,failure_policy,event_seq`. Drafts retain `CREATED` through edits. No execution counters or simulated results are returned. History is ordered newest first with UUID tie-breaking. A signed cursor binds owner and state filter.
+- `Summary = {id,name,state,provider_mode,revision,created_at}`. `Detail` adds the authored graph, limits, policy, event sequence and execution fields below. Drafts retain `CREATED` through edits. History is ordered newest first with UUID tie-breaking. A signed cursor binds owner and state filter.
 - Use the quoted ETag verbatim, for example `If-Match: "1"`. Missing revision returns 428, stale revision 412, non-draft mutation 409 and missing or foreign resource 404. Every supplied field replaces the prior value, including whole graphs and limits. Null and unknown fields are rejected. Deleting the draft releases the creation key. The [decision record](DECISIONS.md) covers this extension.
-- Phase 1 checks node count, shapes, unique keys and edges, valid endpoints, self-links, nesting, snapshot ID syntax, time (1–600 s) and tokens (1–16,384). Agent IDs and capabilities are inert metadata. Registry authorization, capability-specific inputs, cycles and execution admission are deferred. The example below can be saved without installing a model or creating agents.
-- `/workflows/validate`, start, cancel, workflow results, event feeds, models, worker controls, metrics and sockets are unavailable. A saved draft has not passed execution admission.
+- Draft storage checks node count, shapes, unique keys and edges, valid endpoints, self-links, nesting, snapshot ID syntax, time (1–600 s) and tokens (1–16,384). Agent IDs and capabilities are metadata until validation and start. Both operations check registry authorization, role-specific inputs and cycles.
+- A saved draft has not passed execution admission. Model management, worker controls, metrics and sockets remain unavailable.
 
 ## Implemented registry and history
 
@@ -73,6 +73,32 @@ Use `{"enabled":false}` to deactivate and `{"enabled":true}` against the replace
 ```
 
 The [selection policy](ARCHITECTURE.md) returns one match. Discovery grants no execution authority. The host alone initializes membership and submits [messages](AGENT_PROTOCOL.md). There is no public delegation, raw message submission or context write route.
+
+## Implemented local execution
+
+All paths in this table sit under `/api/v1/workflows`. Every lookup uses the session owner. POST requests require trusted Origin and CSRF headers. Missing sessions return 401 and foreign IDs return 404. The normal error envelope and correlation UUID apply. See `scripts/dag_smoke.py` for a runnable two-owner client.
+
+| Operation | Request and behavior |
+| --- | --- |
+| POST `/validate` | Send the complete draft. Returns 200 with `valid`, topological `ordered_keys` and `effective_limits`. Does not create a workflow. Invalid graph, inputs, capabilities or budget return 422. |
+| POST `/{workflow_id}/start` | Empty body, `Idempotency-Key` and quoted `If-Match`. Initial 202 returns QUEUED detail. Identical replay returns 200 with current detail. Conflicting command 409, stale draft 412, missing revision 428, active capacity 429. |
+| GET `/{workflow_id}` | 200 status and ETag. Includes `counts_by_state`, `generated_count`, `event_seq`, queued, started, cancellation and finish times, deadline and error code. No model tokens are spent or reserved. |
+| GET `/{workflow_id}/tasks` | Ascending task UUID with optional exclusive UUID `after`. Each item includes node key, agent, capability, dependencies, remaining count, priority, state, revision, timing, attempt count, safe error and accepted result. |
+| GET `/{workflow_id}/tasks/{task_id}` | A single owned task, 404 for a key from another workflow. |
+| GET `/{workflow_id}/tasks/{task_id}/attempts` | Ascending ordinal with exclusive integer `after`. Includes generation, revision, state, timing, deadline and safe failure code. A waiting node has no attempt. |
+| POST `/{workflow_id}/cancel` | Empty body. 202 while CANCELLING, 200 if already CANCELLED and 409 if COMPLETED or FAILED. Accepts an unused CREATED draft too. |
+| GET `/{workflow_id}/results` | Before settlement returns 409. Then 200 with state, provider mode, complete flag, nullable report and task outcomes. Failed or cancelled workflows retain accepted partial artifacts with a null final report. |
+| GET `/{workflow_id}/events` | Ascending sequence with exclusive integer `after` and optional exact `topic` such as `task.ready`. Returns metadata, timestamps, correlation and a consistent `high_watermark`. |
+
+Lists use `limit` 1–100, default 25, and `{items,next_after}`. Use the last returned cursor when present. The status graph stays as authored. Read the task list to see committed expansion.
+
+### Executable inputs
+
+Keep the draft node schema and pass a current owner agent UUID. `limits.concurrency` is 1–4, default 2. `timeout_seconds` is 1–120 on each node, default 120, capped by the agent timeout and the workflow limit of 1–600 seconds. Only `provider_mode=test` runs locally. All inputs may omit `snapshot_id` or use `fixture-v1` or the current bundled fixture digest. No arbitrary paths or checkout instructions are accepted.
+
+- `workflow.plan` takes a nonblank `question` and optional `goal` and `expand`. A graph may have one root planner. Expansion may request distinct `architecture`, `dependencies` and `performance` topics.
+- `analysis.text` accepts optional `topic` and `claim`. `repository.inventory` additionally requires that registered capability. Analysis and verification require `fixture.read`. Independent analysis roots and disconnected components are supported.
+- `evidence.verify` takes `{}` and derives inputs from direct analysis parents, including approved expansion. `report.compose` takes `{}` and one direct verifier parent. At most one synthesis node is allowed. Inputs and outputs are validated against the pinned role. See the [message budget](AGENT_PROTOCOL.md).
 
 ## Full target contract
 

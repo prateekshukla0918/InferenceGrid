@@ -1,0 +1,205 @@
+# System architecture
+
+**Status — proposed in Phase 0.** The repository currently contains design documents and directory boundaries. All interactions below are future behavior. One workflow represents one execution. Rerunning a definition creates a new workflow ID. The first target is a single Mac running independent processes.
+
+## System boundary
+
+```mermaid
+flowchart TB
+    U[Owner or operator] -->|HTTPS and WebSocket| G
+    subgraph App[FastAPI process]
+        G[API gateway] --> A[Agent engine]
+        G --> S[DAG scheduler]
+        A <-->|Proposals and decisions| S
+        S --> R[Outbox relay and reconciler]
+    end
+    G --> P[(PostgreSQL)]
+    A --> P
+    S --> P
+    R --> P
+    R --> Q[(Redis Streams)]
+    Q --> W[Worker processes]
+    W -->|Internal control API| G
+    W --> I[Inference module in worker]
+    I --> L[Ollama on loopback]
+    I -. Optional .-> C[Approved cloud adapter]
+    I -->|Budget and usage via control API| G
+    G --> O[Logs, metrics and trace spans]
+    W --> O
+    S --> O
+```
+
+## Responsibility and authority
+
+| Component | Owns | Boundary |
+| --- | --- | --- |
+| API gateway | Authentication, owner and operator checks, body limits, schema validation, REST commands, query views and WebSocket subscriptions | No graph policy in handlers. Internal worker requests use a separate principal and listener. |
+| Multi-agent engine | Versioned registry, capability intersection, deterministic selection, delegation, typed messages, context revisions and evidence-bearing results | Proposes changes to the scheduler. Stops on terminal result, exhausted limits, repeated proposals, denial or cancellation. |
+| Workflow orchestrator | DAG construction and validation, cycle detection, prerequisites, priority, bounded parallelism, expansion, retry timers and terminal reduction | Own implementation in Python. All execution paths share the [transition rules](WORKFLOW_LIFECYCLE.md). |
+| Distributed execution | Outbox relay, Redis Streams, consumer groups, heartbeats, slot admission, lease fencing, reclamation and graceful drain | The queue carries references. Only a committed claim authorizes work. |
+| Intelligent inference | Registry metadata, health, adapters, capability routing, token reservations, cache eligibility, optional batch compatibility and per-call records | Policy starts local and deterministic. Cost and latency optimization follow measurement. See [inference](INFERENCE.md). |
+| Persistence | PostgreSQL workflows, task versions, attempts, context, messages, checkpoints, outbox, execution events, inference records and recovery timers | Redis holds transport and expendable data such as cache entries and rate counters. Losing Redis must not erase business state. |
+| Observability | Structured logs, correlation and trace propagation, counters, histograms, event replay and worker health | Socket delivery can lag. Query the durable event log for gaps. |
+
+The API process starts one scheduler loop and one relay with bounded work per tick. Supervise their health separately from HTTP readiness. A second process may contend safely through database guards, but leader election and service extraction are deferred. Workers run the same versioned package with restricted access to the control API and their queue. They receive scoped inputs and have no direct database credentials.
+
+## Workflow execution
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant API
+    participant Scheduler
+    participant DB as PostgreSQL
+    participant Relay
+    participant Stream as Redis
+    participant Worker
+    Owner->>API: Create and validate graph
+    API->>DB: Save owner and CREATED definition
+    Owner->>API: Start with idempotency key
+    API->>DB: Revalidate revision and commit QUEUED
+    API-->>Owner: 202 with workflow ID
+    Scheduler->>DB: Lock run and enter RUNNING
+    Scheduler->>DB: Commit READY roots, events and outbox
+    Relay->>Stream: Publish committed dispatch keys
+    Stream-->>Worker: Deliver entry to available consumer
+    Worker->>API: Claim task generation
+    API->>DB: Reserve slot and create leased attempt
+    Worker->>API: Submit fenced result with evidence
+    API->>DB: Commit outcome, release slot and record event
+    API-->>Worker: Durable decision
+    Worker->>Stream: Acknowledge entry
+    Scheduler->>DB: Release eligible children or finalize run
+    API-->>Owner: Stream committed events and serve result
+```
+
+### Scheduling algorithm
+
+1. Resolve graph keys within the owner, reject missing or duplicate nodes and edges, self-links, invalid inputs, unapproved capabilities and over-budget plans. Run Kahn's algorithm on a copy. If fewer than all nodes are removed, reject the cycle before execution. Validation costs O(V + E) excluding schema checks.
+2. Recompute readiness from durable parent outcomes at each affected join. A guarded write creates one READY generation and one dispatch intent. Local P3 execution uses the same claim rules with an in-process runner. P4 enables the relay and distributed runner instead.
+3. Among eligible tasks order by descending integer priority, ascending ready time, then task ID. Cap admitted work per workflow and globally. Priority governs admission to dispatch. Stream order, retries and independent workers can change actual start order. Finite plans bound the initial starvation risk. Measure waiting by priority before adding aging.
+4. Process an authorized expansion with the planner result in one transaction before releasing children. Permit only approved templates, new nodes, edges into new nodes or still-PENDING joins and references within the same run. Revalidate the complete graph and counters under the workflow lock. Never change a READY or running node's prerequisites. Reject the whole patch on conflict.
+5. On every outcome evaluate deadlines, skips, retry eligibility and terminal reduction. Poll incomplete runs as a backstop if a notification disappears. Do not finalize while accepted expansion work is outstanding.
+
+## Agent communication
+
+```mermaid
+sequenceDiagram
+    participant Planner
+    participant Engine
+    participant DB
+    participant Scheduler
+    participant Specialist
+    Planner->>Engine: capability.discover
+    Engine->>DB: Filter allowed capability versions
+    Engine-->>Planner: Authorized candidates
+    Planner->>Engine: task.delegate with causal parent
+    Engine->>Scheduler: Check graph, grants and remaining budget
+    Scheduler->>DB: Store message and admitted graph changes
+    Scheduler-->>Specialist: Deliver scoped task after claim
+    Specialist->>Engine: task.accept
+    Specialist->>Engine: agent.result with context revision
+    Engine->>DB: Validate lease, persist result and scoped patch
+    Engine-->>Planner: Correlated committed outcome
+```
+
+Logical agents exchange [protocol messages](AGENT_PROTOCOL.md) through the engine. The worker control API mediates worker-side calls. Agents do not open peer sockets. A planner may finish after submitting its plan. A reply is a durable message and does not require a waiting process or a recursive model call.
+
+## Dispatch and pressure control
+
+```mermaid
+flowchart LR
+    A[READY and outbox committed] --> B{Dispatch headroom?}
+    B -->|No| C[Keep durable backlog]
+    C --> B
+    B -->|Yes| D[XADD to pool stream]
+    D --> E[Free slot reads with XREADGROUP]
+    E --> F{Database claim}
+    F -->|Current generation| G[Lease attempt and execute]
+    F -->|Stale or duplicate| H[Confirm durable disposition]
+    F -->|Service unavailable| I[Leave pending]
+    G --> J[Commit guarded outcome]
+    J --> K[XACK]
+    H --> K
+```
+
+Start with one homogeneous stream and one execution group. A unique consumer per process incarnation reads at most its available slots. Registration verifies worker credentials, queue membership and a configured capacity ceiling. A heartbeat every 5 s updates liveness and renews only listed valid attempts. Treat 15 s of silence as suspect and use the independent 30 s lease for takeover. A fresh heartbeat cannot resurrect an expired attempt.
+
+Use proposed starting bounds of 32 tasks per workflow, four active workflows and at most twice the healthy pool's slots in outstanding published or reserved dispatches. Serialize relay admission per pool, reconcile outstanding keys against PostgreSQL and throttle duplicates. Pause publishing with no capacity. Bound stream retention by trimming acknowledged history behind the oldest pending and unread positions. Reject new starts at the active-run limit with a retry hint. Draining workers stop reading, keep renewing current leases during a bounded grace period and relinquish unfinished work through the same recovery path.
+
+## Inference request routing
+
+```mermaid
+flowchart TD
+    R[Validated request] --> F[Filter by mode, policy, health and capabilities]
+    F --> M{Candidate fits?}
+    M -->|No| E[Record rejection]
+    M -->|Yes| C{Eligible cache hit?}
+    C -->|Yes| H[Record reuse and source]
+    C -->|No| B{Reserve tokens and slot}
+    B -->|Denied| E
+    B -->|Granted| P[Call selected adapter]
+    P --> S{Valid response?}
+    S -->|Yes| T[Record usage and validate output]
+    S -->|No| X[Account for failure]
+    X --> D{Fallback allowed and unused?}
+    D -->|Yes| F
+    D -->|No| E
+    H --> V[Return labeled result]
+    T --> V
+```
+
+## Worker failure and recovery
+
+```mermaid
+sequenceDiagram
+    participant W as Worker A
+    participant DB as Control API and PostgreSQL
+    participant Q as Redis
+    participant R as Reconciler
+    participant B as Worker B
+    W->>DB: Claim generation 1
+    Note over W: Process stops before result
+    R->>Q: Inspect or reclaim idle deliveries
+    R->>DB: Check database lease and workflow state
+    alt Lease expired and retry allowed
+        R->>DB: Mark LOST and set RETRY_WAIT
+        R->>Q: Acknowledge obsolete delivery after commit
+        R->>DB: At due time create READY generation 2 and outbox
+        DB-->>Q: Relay publishes generation 2
+        Q-->>B: Deliver retry
+        B->>DB: Claim new attempt and commit
+        B->>Q: Acknowledge
+        W-->>DB: Late result from old attempt
+        DB-->>W: Reject stale fence
+    else Lease still valid
+        R->>DB: Keep existing attempt authoritative
+    end
+```
+
+A database sweep handles expired leases even if no stream entries survive. A Redis pending claim changes delivery ownership only. See [dispatch consistency](DATABASE.md) for lost publication and duplicate cases.
+
+## Data flow and observability
+
+```mermaid
+flowchart LR
+    S[Pinned untrusted snapshot] --> T[Read-only bounded tools]
+    T --> A[Agent working set]
+    A -->|Scoped excerpts| I[Inference adapter]
+    I -->|Untrusted structured output| A
+    A --> V[Schema and evidence checks]
+    V -->|Fenced write| D[(PostgreSQL)]
+    D -->|Task references via relay| Q[(Redis)]
+    Q -->|Dispatch keys| W[Worker]
+    W -->|Mediated reads| A
+    D -->|Verified report| U[Owner]
+    D -->|Ordered events| G[Authorized sockets and REST]
+    W -->|Redacted timings| O[Telemetry]
+    G -->|Delivery counters| O
+```
+
+Propagate trace context across the request, outbox, worker and inference adapter. Emit JSON logs with timestamp, severity, component, correlation ID, workflow/task/attempt IDs where applicable, trace/span IDs, outcome, duration and error code. Keep prompts, source, secrets and personal identifiers out. Use low-cardinality labels for active and stale workers, slots, oldest READY age, pending deliveries, publication lag, retries, model latency and tokens, cache disposition, run duration and outcomes. Start with local counters and spans. Add an OpenTelemetry exporter only when needed. The [measurement plan](BENCHMARKS.md) separates fixture and real model series.
+
+## Resource envelope
+
+Run one API process, one worker with one slot, a small PostgreSQL pool and Redis on loopback. The UI, telemetry collector, Docker VM and model server are optional for core tests. Prefer native services on 8 GB. Bound file reads, queues and context. Allow two slots only for explicit concurrency tests. For a real run, load one small quantized model, limit its context and measure memory pressure and swap before increasing concurrency. Do not assume any specific model fits until tested. No GPU, cloud account or always-on cluster is required.

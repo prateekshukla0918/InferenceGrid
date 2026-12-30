@@ -1,0 +1,103 @@
+# Architecture decision records
+
+Status for ADR-001 through ADR-010 — accepted for design in Phase 0, pending implementation and measurement. Preserve superseded records and link successors. The constraints are a local 8 GB machine, a small codebase, no required paid services, and transparent workflow semantics.
+
+## ADR-001 · Backend language and HTTP framework
+
+- **Context** — Agent validation, local inference and asynchronous HTTP need shared types across API and workers.
+- **Selected approach** — Python 3.12, FastAPI, Pydantic and an ASGI server. Use TypeScript in the browser.
+- **Alternatives considered** — Node.js with Fastify or NestJS would share language and tooling with the client. A separate Python model service would add a boundary.
+- **Advantages** — One Python distribution can host model adapters, domain rules, validation and test fixtures. Generate API descriptions from schemas.
+- **Disadvantages** — Two language toolchains and a risk of blocking Python's event loop with CPU work.
+- **Trade-off** — Maintain a versioned wire contract between languages to keep worker and inference dependencies together.
+- **Revisit when** — Profiling shows gateway overhead dominates after blocking work is isolated, or team and adapter requirements favor one language end to end.
+
+## ADR-002 · Process boundaries
+
+- **Context** — HTTP, graph transitions and dispatch must agree on state. Slow tasks should survive an API restart where possible.
+- **Selected approach** — A modular monolith for the control plane with independently launched worker processes sharing a Python package.
+- **Alternatives considered** — A single process for everything, or microservices for agents, scheduling, persistence and inference.
+- **Advantages** — One transaction boundary for state changes, simple local startup and separate scaling for execution.
+- **Disadvantages** — Control modules share a failure domain. Workers and API require compatible releases.
+- **Trade-off** — Accept shared deployment for control modules to avoid network coordination on every transition.
+- **Revisit when** — Measured resource isolation, independent deployment or regulatory boundaries require extracting a specific module.
+
+## ADR-003 · Concurrency
+
+- **Context** — Most waits involve HTTP, Redis and PostgreSQL. Large source parsing or model computation can monopolize a loop.
+- **Selected approach** — AsyncIO for I/O, bounded task groups, semaphores and cancellation. Isolate CPU work in a worker process or external model backend.
+- **Alternatives considered** — Thread per request, bounded thread pools for all calls, or process per task.
+- **Advantages** — Explicit deadlines and inexpensive concurrent waits with visible admission limits.
+- **Disadvantages** — Blocking libraries stall unrelated work. Cancellation requires cleanup and testing.
+- **Trade-off** — Permit a small thread pool for unavoidable blocking I/O while keeping task and connection counts bounded.
+- **Revisit when** — Event-loop lag or CPU profiles show persistent contention on representative workloads.
+
+## ADR-004 · Task transport
+
+- **Context** — Disconnected workers must recover missed work and inspect unacknowledged deliveries.
+- **Selected approach** — Redis Streams with consumer groups, explicit acknowledgements and pending-entry recovery. Use Redis 7+ as the proposed baseline.
+- **Alternatives considered** — [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/) drops messages a subscriber misses. RabbitMQ offers rich broker routing. Kafka suits long replay and partitioned logs.
+- **Advantages** — One local Redis service covers dispatch and temporary caches. [Idle entry reclamation](https://redis.io/docs/latest/commands/xautoclaim/) supports recovery scans.
+- **Disadvantages** — Retention, duplicate handling, backlog limits and cross-store consistency remain application responsibilities.
+- **Trade-off** — Use one simple worker pool and a PostgreSQL outbox, accepting application reconciliation to reduce local broker overhead.
+- **Revisit when** — Routing needs justify RabbitMQ, long-lived partition replay justifies Kafka, or measured backlog exceeds safe Redis capacity.
+
+## ADR-005 · Authoritative storage
+
+- **Context** — A successful task changes multiple related records and must exclude a second winner.
+- **Selected approach** — PostgreSQL with relational constraints, row locks, transactions and JSONB for versioned payloads.
+- **Alternatives considered** — MongoDB documents and transactions, or SQLite for local-only use.
+- **Advantages** — Enforce ownership links, dependency edges, uniqueness and atomic state plus event writes in one store.
+- **Disadvantages** — Requires migrations, a running service and deliberate lock ordering.
+- **Trade-off** — Pay modest local setup cost for production-like concurrency semantics. Keep mutable state queryable outside JSON blobs.
+- **Revisit when** — A measured access pattern needs separate document or analytical storage. Keep one authoritative state writer.
+
+## ADR-006 · Scheduler ownership
+
+- **Context** — Bounded expansion, evidence gates and attempt fencing must be explainable and testable.
+- **Selected approach** — Implement graph validation, readiness, priority, transitions and retry policy directly in the shared package.
+- **Alternatives considered** — LangGraph, CrewAI, AutoGen, or a general workflow platform such as Temporal.
+- **Advantages** — Exact control over policy, checkpoint boundaries and failure injection with no external orchestration runtime.
+- **Disadvantages** — The project owns correctness, recovery, maintenance and operational tooling.
+- **Trade-off** — Limit MVP plans to small approved templates to keep a custom scheduler verifiable.
+- **Revisit when** — Long-running durable timers, workflow version migration or operational burden exceed the team's capacity. Preserve independent core scheduling unless the project mandate changes.
+
+## ADR-007 · Inference providers
+
+- **Context** — Development must be possible offline without bills. Real execution must be identifiable.
+- **Selected approach** — Explicit deterministic test mode and a genuine local Ollama adapter. Optional remote adapters require separate consent and policy.
+- **Alternatives considered** — Cloud-only APIs or loading inference libraries inside each worker.
+- **Advantages** — Cheap reproducible tests, one local model server and a controlled data boundary.
+- **Disadvantages** — Local quality, fit and speed depend on the selected model and hardware.
+- **Trade-off** — Preserve provenance and refuse unavailable real runs, even when a fixture could return a plausible response.
+- **Revisit when** — A measured workload cannot meet quality or memory limits locally and a remote data policy has been approved.
+
+## ADR-008 · Live updates
+
+- **Context** — One dashboard needs multiple filtered event topics, cursor replay and changing subscriptions.
+- **Selected approach** — WebSockets for multiplexed subscriptions, REST for mutations and history.
+- **Alternatives considered** — Server-Sent Events with reconnect IDs or periodic REST polling.
+- **Advantages** — A client can revise topic filters and acknowledge progress over one connection.
+- **Disadvantages** — Explicit reconnect, origin checks, session revocation and slow-client handling are required.
+- **Trade-off** — Accept connection management for interactive subscriptions, preserving a stateless polling fallback.
+- **Revisit when** — The UI only consumes a single one-way feed, or operational data shows socket management outweighs multiplexing.
+
+## ADR-009 · Deployment
+
+- **Context** — Running a cluster would compete with models and the desktop for limited memory.
+- **Selected approach** — Native processes with optional Docker Compose for repeatable local services. Keep the model on the host.
+- **Alternatives considered** — Kubernetes, including a local cluster, or native installations only.
+- **Advantages** — Straightforward service configuration and resettable integration environments without a control plane.
+- **Disadvantages** — A container VM still costs memory. Compose does not manage multi-host failover.
+- **Trade-off** — Document both native and Compose paths and verify their configuration against the same service versions.
+- **Revisit when** — Multi-host scheduling, rolling deployment or automatic replacement becomes a measured need.
+
+## ADR-010 · Delivery and idempotency
+
+- **Context** — A relay can crash after publishing, or a worker can die after committing but before acknowledging.
+- **Selected approach** — Design for at-least-once delivery with durable outbox reconciliation, generation checks, leased attempts, single-winner result commits and post-commit acknowledgements.
+- **Alternatives considered** — Acknowledge before execution for at-most-once delivery, or rely on broker-level exactly-once processing.
+- **Advantages** — Retry after process loss while preserving one logical result and a complete attempt history.
+- **Disadvantages** — Duplicate computation and even duplicate provider charges remain possible. Handlers need stable keys.
+- **Trade-off** — Separate the database guarantee from external effects. Require downstream idempotency or explicit reconciliation for any future write tool.
+- **Revisit when** — A specific external system offers transactional integration or a non-repeatable side effect requires a different compensation protocol. Never infer end-to-end exactly-once execution from a transport guarantee.

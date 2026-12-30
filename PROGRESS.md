@@ -7,6 +7,7 @@ Started 30 December 2026 from synchronized `273c5bc`. Before editing, all 106 ex
 ### Verified milestones
 
 1. **Broker and persistence** — Built isolated Redis 8.12.2 with separate private development and test sockets. Verified group creation, typed dispatch, pending reclamation and acknowledgement. Both databases reached `0005` without drift. A rollback-only populated upgrade preserved a Phase 3 winner and context. All 37 unit and 76 integration checks passed along with formatting, lint, strict typing, documentation, Actionlint and dependency audit. Next, connect durable dispatch, worker authentication and leases to the scheduler.
+2. **Distributed runtime** — `c3299ef`, `9140828` and `9a3453d` passed [all 14 hosted steps](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52765604528). Connected transactional outbox, priority relay, capacity controls, worker sessions, heartbeats, lease fencing and bounded reissue to the existing scheduler. All 37 unit and 95 integration checks passed, including eight independent-process scenarios. The live distributed API exposed 31 public operations and completed workflow `81875f60-fc21-4cf6-9924-1ea29541bcde` with six winners and 55 events. A second owner was denied. Next, check hosted process tests, measure one and two workers and document the operating limits.
 
 ## Phase 3 · Local DAG orchestration
 

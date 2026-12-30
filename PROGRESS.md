@@ -1,5 +1,13 @@
 # InferenceGrid progress
 
+## Phase 4 · Distributed execution
+
+Started 30 December 2026 from synchronized `273c5bc`. Before editing, all 106 existing tests, four local DAG demonstrations and two HTTP smoke checks passed. Repository-local Git identity is unchanged.
+
+### Verified milestones
+
+1. **Broker and persistence** — Built isolated Redis 8.12.2 with separate private development and test sockets. Verified group creation, typed dispatch, pending reclamation and acknowledgement. Both databases reached `0005` without drift. A rollback-only populated upgrade preserved a Phase 3 winner and context. All 37 unit and 76 integration checks passed along with formatting, lint, strict typing, documentation, Actionlint and dependency audit. Next, connect durable dispatch, worker authentication and leases to the scheduler.
+
 ## Phase 3 · Local DAG orchestration
 
 **Phase 3 complete · 30 December 2026.** Started from synchronized `82db4d3`. The existing 64 tests, static checks, documentation checker, schema checks and dependency audit passed before editing. Repository-local Git authorship was preserved.

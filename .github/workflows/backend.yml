@@ -13,6 +13,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - "127.0.0.1:6379:6379"
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 4s --health-retries 10
       postgres:
         image: postgres:17
         env:
@@ -25,6 +32,7 @@ jobs:
           --health-interval 5s --health-timeout 4s --health-retries 10
     env:
       IG_ENV: test
+      IG_REDIS_URL: redis://127.0.0.1:6379/0
       IG_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:5432/inferencegrid_test
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -40,6 +48,11 @@ jobs:
           uv python install 3.12
           uv sync --locked --python 3.12
           uv run --locked python -c 'import secrets; print("IG_SESSION_SECRET="+secrets.token_urlsafe(48))' >> "$GITHUB_ENV"
+        # Only the isolated CI job receives this ephemeral service credential.
+      - name: Check Redis and create worker credential
+        run: |
+          uv run --locked python -c 'import os,redis; assert redis.Redis.from_url(os.environ["IG_REDIS_URL"]).ping()'
+          uv run --locked python -c 'import secrets; print("IG_WORKER_SECRET="+secrets.token_urlsafe(48))' >> "$GITHUB_ENV"
       - name: Check source and docs
         run: |
           uv run --locked ruff check .

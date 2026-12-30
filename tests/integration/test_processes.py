@@ -1,6 +1,7 @@
 import pytest
 from inferencegrid.config import Settings
-from inferencegrid.distributed.demo import CASES, demonstrate
+
+from apps.demos.demo import CASES, demonstrate
 
 
 @pytest.mark.parametrize("scenario", [*CASES, "received", "committed"])

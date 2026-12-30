@@ -12,10 +12,8 @@ from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 import uvicorn
-from sqlalchemy import select
-
-from apps.api.factory import create_app
 from inferencegrid.config import Settings
+from inferencegrid.distributed.backend import DistributedBackend, sweep
 from inferencegrid.orchestration.demo import account, create, review
 from inferencegrid.orchestration.execution import Execution
 from inferencegrid.orchestration.lifecycle import TERMINAL
@@ -27,8 +25,9 @@ from inferencegrid.persistence.models import (
     Workflow,
 )
 from inferencegrid.persistence.models import WorkflowTask as Task
+from sqlalchemy import select
 
-from .backend import DistributedBackend, sweep
+from apps.api.factory import create_app
 
 
 @dataclass
@@ -89,9 +88,7 @@ class Lab:
         )
         name = "probe-" + uuid4().hex[:10]
         args = (
-            ["apps.worker.main", "--name", name]
-            if standalone
-            else ["inferencegrid.distributed.probe", name, hold]
+            ["apps.worker.main", "--name", name] if standalone else ["apps.demos.probe", name, hold]
         )
         p = await asyncio.create_subprocess_exec(
             sys.executable, "-m", *args, env=env, stdout=asyncio.subprocess.PIPE
@@ -105,13 +102,21 @@ class Lab:
         return Child(p, UUID(event["worker_id"]))
 
     async def submit(self, *, expand: bool = False) -> UUID:
+        workflow = await self.draft(expand=expand)
+        await self.admit(workflow)
+        return workflow
+
+    async def draft(self, *, expand: bool = False) -> UUID:
         owner, ids = await account(self.cfg, self.sessions)
         workflow = await create(self.cfg, self.sessions, owner, review(ids, expand=expand))
         self.runs[workflow] = owner
+        return workflow
+
+    async def admit(self, workflow: UUID) -> None:
+        owner = self.runs[workflow]
         async with self.sessions.begin() as db:
             await Execution(db, owner, workflow, self.cfg.pool).admit(uuid4().hex, '"1"', uuid4())
         self.backend.launch(owner, workflow)
-        return workflow
 
     async def cancel(self, workflow: UUID) -> None:
         owner = self.runs[workflow]

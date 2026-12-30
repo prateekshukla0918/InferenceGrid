@@ -2,11 +2,22 @@
 
 import asyncio
 import json
+import resource
 import signal
 import sys
+import time
+
+from inferencegrid.config import ClusterSettings
 
 from apps.worker.main import WorkerProcess
-from inferencegrid.config import ClusterSettings
+
+
+def usage() -> dict[str, float]:
+    divisor = 1024**2 if sys.platform == "darwin" else 1024
+    return dict(
+        cpu_ms=time.process_time() * 1000,
+        peak_mib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / divisor,
+    )
 
 
 class Probe(WorkerProcess):
@@ -25,6 +36,9 @@ class Probe(WorkerProcess):
         self.hold = sys.argv[2]
         self.release = asyncio.Event()
         asyncio.get_running_loop().add_signal_handler(signal.SIGUSR1, self.release.set)
+        asyncio.get_running_loop().add_signal_handler(
+            signal.SIGUSR2, lambda: print(json.dumps({"usage": usage()}), flush=True)
+        )
         await super().run()
 
 

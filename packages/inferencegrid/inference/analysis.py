@@ -45,9 +45,17 @@ def validate(body: AnalysisInput, raw: str) -> Suggestion:
     return answer
 
 
-def cache_key(body: AnalysisInput, model: Model, request: InferenceRequest) -> str:
+def cache_key(
+    body: AnalysisInput,
+    model: Model,
+    request: InferenceRequest,
+    policy: str = "latency",
+    ttl: int = 0,
+) -> str:
     payload = dict(
         adapter="raw-v1",
+        policy=policy,
+        ttl=ttl,
         model=model.model_dump(),
         input=body.model_dump(),
         prompt=request.text,

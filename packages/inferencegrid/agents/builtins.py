@@ -5,12 +5,13 @@ from typing import Protocol
 from uuid import UUID
 
 from inferencegrid.errors import ServiceError
+from inferencegrid.inference.analysis import project
+from inferencegrid.inference.provider import Suggestion
 from inferencegrid.protocols.agents import (
     INPUTS,
     OUTPUTS,
     Analysis,
     AnalysisInput,
-    Finding,
     Output,
     Plan,
     PlanInput,
@@ -33,7 +34,7 @@ from .catalog import (
     rank,
 )
 from .context import deny
-from .evidence import analyze, verify
+from .evidence import verify
 from .registry import Registry
 
 
@@ -88,16 +89,12 @@ class Analyst(Agent[AnalysisInput, Analysis]):
     input_type = AnalysisInput
     output_type = Analysis
 
+    def __init__(self, definition: Definition, answer: Suggestion | None = None):
+        super().__init__(definition)
+        self.answer = answer
+
     async def process(self, body: AnalysisInput, access: Access) -> Analysis:
-        observations = analyze(await access.files(), access.workflow_id)
-        if body.topic in ("architecture", "dependencies"):
-            path = "service.ini" if body.topic == "architecture" else "dependencies.txt"
-            observations = [f for f in observations if f.evidence and f.evidence.path == path]
-        else:
-            if body.topic == "performance":
-                observations = []
-            observations.append(Finding(category="unverified", claim=body.claim))
-        return Analysis(findings=tuple(observations))
+        return project(body, await access.files(), access.workflow_id, self.answer)
 
 
 async def inputs(body: VerificationInput, access: Access) -> Analysis:
@@ -136,12 +133,12 @@ class Handler(Protocol):
     async def receive(self, task: Task, access: Access) -> Output: ...
 
 
-def instantiate(agent: Definition) -> Handler:
+def instantiate(agent: Definition, answer: Suggestion | None = None) -> Handler:
     match agent.role:
         case Role.PLANNER:
             return Planner(agent)
         case Role.ANALYSIS:
-            return Analyst(agent)
+            return Analyst(agent, answer)
         case Role.VERIFIER:
             return Verifier(agent)
         case Role.SYNTHESIS:

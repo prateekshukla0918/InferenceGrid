@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from inferencegrid.agents.builtins import instantiate
 from inferencegrid.errors import ServiceError
+from inferencegrid.inference.engine import Engine
 from inferencegrid.protocols.agents import Output
 
 from .exchange import Invocation, Ticket
@@ -28,12 +29,14 @@ class Supervisor:
         sessions: async_sessionmaker[AsyncSession],
         slots: int = 4,
         *,
+        inference: Engine | None = None,
         before: Hook | None = None,
         after: Hook | None = None,
     ):
         if not 1 <= slots <= 4:
             raise ValueError("Expected one to four local slots")
         self.sessions = sessions
+        self.inference = inference
         self.capacity = asyncio.BoundedSemaphore(slots)
         self.jobs: dict[UUID, asyncio.Task[None]] = {}
         self.signals: dict[UUID, asyncio.Event] = {}
@@ -155,7 +158,12 @@ class Supervisor:
                 try:
                     if self.before:
                         await self.before(t)
-                    output = await instantiate(inv.agent).receive(t.spec.task, inv)
+                    answer = None
+                    if t.inference:
+                        if not self.inference:
+                            raise ServiceError(409, "NO_ENGINE", "Inference service unavailable.")
+                        answer = await self.inference.generate(t)
+                    output = await instantiate(inv.agent, answer).receive(t.spec.task, inv)
                     if self.after:
                         await self.after(t)
                 finally:

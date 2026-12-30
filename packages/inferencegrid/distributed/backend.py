@@ -81,7 +81,7 @@ async def sweep(cfg: ClusterSettings, sessions: Sessions) -> None:
                         reassigned=reissue,
                     )
                     if reissue:
-                        store.close(attempt, "LOST", now, "LEASE_EXPIRED")
+                        await store.close(row, attempt, "LOST", now, "LEASE_EXPIRED")
                         # Immediate reissue. RETRY_WAIT is an event within this
                         # transaction, never a persisted retry timer.
                         store.change(row, node, "RETRY_WAIT", now, "LEASE_EXPIRED", attempt.id)

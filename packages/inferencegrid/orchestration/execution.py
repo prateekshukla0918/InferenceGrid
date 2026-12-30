@@ -12,15 +12,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from inferencegrid.agents.catalog import Role
 from inferencegrid.agents.context import Bounds, Grant, Workspace, deny
 from inferencegrid.errors import ServiceError
+from inferencegrid.inference.analysis import fingerprint
+from inferencegrid.inference.catalog import Model
+from inferencegrid.inference.ledger import revoke
 from inferencegrid.persistence.models import (
     DispatchOutbox,
     ExecutionEvent,
+    InferenceCall,
     Workflow,
 )
 from inferencegrid.persistence.models import ExecutionAttempt as Attempt
 from inferencegrid.persistence.models import TaskDependency as EdgeRow
 from inferencegrid.persistence.models import WorkflowTask as NodeRow
-from inferencegrid.protocols.agents import Failure, Output, Plan, PlanInput, Report, Task, canonical
+from inferencegrid.protocols.agents import (
+    Analysis,
+    Failure,
+    Output,
+    Plan,
+    PlanInput,
+    Report,
+    Task,
+    canonical,
+)
 
 from .admission import Spec, addition, analysis, analysis_needs, compile_draft
 from .contracts import Draft, Graph, Limits
@@ -169,7 +182,9 @@ class Execution:
             agent_id=str(node.agent_id),
         )
 
-    async def admit(self, key: str, etag: str, trace: UUID) -> tuple[Workflow, bool]:
+    async def admit(
+        self, key: str, etag: str, trace: UUID, models: tuple[Model, ...] = ()
+    ) -> tuple[Workflow, bool]:
         row = await self.lock()
         digest = hashlib.sha256(etag.encode()).hexdigest()
         if row.start_key is not None:
@@ -192,7 +207,8 @@ class Execution:
                 failure_policy=row.failure_policy,
             )
         )
-        compiled = await compile_draft(self.space.registry, draft)
+        compiled = await compile_draft(self.space.registry, draft, models)
+        row.use_inference = any(m.enabled and m.provider == row.provider_mode for m in models)
         # Serialize admission of different workflows for the four-run local ceiling.
         await self.db.execute(select(func.pg_advisory_xact_lock(192318074)))
         active = await self.db.scalar(
@@ -289,6 +305,7 @@ class Execution:
             deadline,
             item.generation,
             lease.worker if lease else None,
+            row.use_inference and spec.role == Role.ANALYSIS,
         )
         until = min(deadline, now + timedelta(seconds=lease.seconds)) if lease else None
         if lease and until and node.ready_at:
@@ -458,7 +475,13 @@ class Execution:
             edges=len(edges),
         )
 
-    def close(self, attempt: Attempt, state: str, now: datetime, error: str | None) -> None:
+    async def close(
+        self, row: Workflow, attempt: Attempt, state: str, now: datetime, error: str | None
+    ) -> None:
+        # Success already has settled usage. Avoid autoflushing winner_id
+        # before SUCCEEDED when another branch holds a reservation.
+        if state != "SUCCEEDED":
+            await revoke(self.db, row, attempt.id, now, error or "ATTEMPT_CLOSED")
         check(ATTEMPT_EDGES, attempt.state, state)
         attempt.state = state
         attempt.error_code = error
@@ -491,7 +514,7 @@ class Execution:
                         .with_for_update()
                     )
                 ).one()
-                self.close(attempt, "CANCELLED", now, reason)
+                await self.close(row, attempt, "CANCELLED", now, reason)
                 identifier = attempt.id
             self.change(row, node, "CANCELLED", now, reason, identifier)
 
@@ -527,6 +550,17 @@ class Execution:
         if now >= t.deadline:
             error = "TASK_TIMEOUT"
         if not error and output is not None and inv and inv.ticket == t:
+            if row.use_inference and t.spec.role == Role.ANALYSIS:
+                accepted = await self.db.scalar(
+                    select(InferenceCall.output_digest).where(
+                        InferenceCall.attempt_id == t.attempt,
+                        InferenceCall.state.in_(("SUCCEEDED", "HIT")),
+                    )
+                )
+                if not isinstance(output, Analysis) or accepted != fingerprint(output):
+                    raise ServiceError(
+                        409, "UNBOUND_RESULT", "Analysis does not match its inference."
+                    )
             if isinstance(output, Plan):
                 await self.extend(row, t, output)
             exchange = Exchange(self.space, row, t)
@@ -543,7 +577,7 @@ class Execution:
             node.winner_id = attempt.id
             if isinstance(output, Report):
                 row.result = output.model_dump(mode="json")
-            self.close(attempt, "SUCCEEDED", now, None)
+            await self.close(row, attempt, "SUCCEEDED", now, None)
             self.change(row, node, "SUCCEEDED", now, attempt=t.attempt)
             await self.release(row, node, now)
         else:
@@ -564,7 +598,7 @@ class Execution:
     async def fail(
         self, row: Workflow, node: NodeRow, attempt: Attempt, now: datetime, state: str, error: str
     ) -> None:
-        self.close(attempt, state, now, error)
+        await self.close(row, attempt, state, now, error)
         self.change(row, node, "FAILED", now, error, attempt.id)
         await self.skip(row, node, now)
         if row.failure_policy == "fail_fast":

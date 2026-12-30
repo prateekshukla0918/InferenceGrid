@@ -74,6 +74,10 @@ class Workflow(Timestamped, Base):
             name="ck_draft_key",
         ),
         Index("ix_workflows_owner_history", "owner_id", "created_at", "id"),
+        CheckConstraint(
+            "tokens_used>=0 AND tokens_reserved>=0 AND tokens_used+tokens_reserved<=COALESCE((limits->>'token_budget')::integer,16384)",
+            name="ck_workflow_tokens",
+        ),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
@@ -91,6 +95,9 @@ class Workflow(Timestamped, Base):
     context_revision: Mapped[int] = mapped_column(BigInteger, server_default="0")
     collaboration: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     dispatch_pool: Mapped[str | None] = mapped_column(Text)
+    use_inference: Mapped[bool] = mapped_column(server_default=text("false"))
+    tokens_used: Mapped[int] = mapped_column(server_default="0")
+    tokens_reserved: Mapped[int] = mapped_column(server_default="0")
     start_key: Mapped[str | None] = mapped_column(Text)
     start_digest: Mapped[str | None] = mapped_column(Text)
     trace_id: Mapped[UUID | None]
@@ -389,3 +396,52 @@ class DispatchOutbox(Base):
     duplicates: Mapped[int] = mapped_column(server_default="0")
     error_code: Mapped[str | None] = mapped_column(Text)
     stream_id: Mapped[str | None] = mapped_column(Text)
+
+
+class InferenceCall(Timestamped, Base):
+    __tablename__ = "inference_calls"
+    __table_args__ = (
+        UniqueConstraint("attempt_id", "try_no", name="uq_inference_try"),
+        CheckConstraint(
+            "try_no IN (1,2) AND reserved>=0 AND charged BETWEEN 0 AND reserved AND latency_ms>=0 AND slot=1",
+            name="ck_inference_bounds",
+        ),
+        CheckConstraint(
+            "state IN ('RESERVED','SUCCEEDED','HIT','FAILED','REJECTED','REVOKED') AND (state='RESERVED')=(finished_at IS NULL)",
+            name="ck_inference_state",
+        ),
+        Index(
+            "uq_inference_active", "slot", unique=True, postgresql_where=text("state='RESERVED'")
+        ),
+        Index("ix_inference_workflow", "workflow_id", "created_at"),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    workflow_id: Mapped[UUID] = mapped_column(ForeignKey("workflows.id"))
+    attempt_id: Mapped[UUID] = mapped_column(ForeignKey("execution_attempts.id"))
+    try_no: Mapped[int]
+    slot: Mapped[int] = mapped_column(server_default="1")
+    mode: Mapped[str] = mapped_column(Text)
+    capability: Mapped[str] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    version: Mapped[str | None] = mapped_column(Text)
+    policy: Mapped[str] = mapped_column(Text)
+    routing: Mapped[dict[str, str]] = mapped_column(JSONB)
+    state: Mapped[str] = mapped_column(Text)
+    cache_status: Mapped[str] = mapped_column(Text)
+    reserved: Mapped[int]
+    charged: Mapped[int]
+    usage: Mapped[str] = mapped_column(Text)
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    latency_ms: Mapped[int]
+    error_code: Mapped[str | None] = mapped_column(Text)
+    output_digest: Mapped[str | None] = mapped_column(Text)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class InferenceCache(Base):
+    __tablename__ = "inference_cache"
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

@@ -10,6 +10,8 @@ from inferencegrid.agents.catalog import PRIMARY, Contract, Needs, Role, Skill, 
 from inferencegrid.agents.evidence import read_fixture, snapshot
 from inferencegrid.agents.registry import Registry
 from inferencegrid.errors import ServiceError
+from inferencegrid.inference.analysis import DEFAULT_CLAIM
+from inferencegrid.inference.catalog import Model
 from inferencegrid.protocols.agents import (
     AnalysisInput,
     PlanInput,
@@ -83,16 +85,20 @@ def addition(
 
 def analysis(node: Node, source: str) -> AnalysisInput:
     data = dict(node.input)
-    data.setdefault("claim", "The fixture establishes a performance guarantee.")
+    data.setdefault("claim", DEFAULT_CLAIM)
     if data.get("snapshot_id", "fixture-v1") == "fixture-v1":
         data["snapshot_id"] = source
     return AnalysisInput.model_validate(data)
 
 
-async def compile_draft(registry: Registry, draft: Draft) -> Compiled:
+async def compile_draft(
+    registry: Registry, draft: Draft, models: tuple[Model, ...] = ()
+) -> Compiled:
     layout = topology(draft.graph)
-    if draft.provider_mode != "test":
-        raise ServiceError(422, "UNSUPPORTED_PROVIDER", "Local execution requires test mode.")
+    if draft.provider_mode == "ollama" and not any(
+        m.enabled and m.provider == "ollama" for m in models
+    ):
+        raise ServiceError(422, "UNSUPPORTED_PROVIDER", "Register an approved local model first.")
     source = snapshot(await asyncio.to_thread(read_fixture))
     nodes = {n.key: n for n in draft.graph.nodes}
     specs: dict[str, Spec] = {}
@@ -201,6 +207,12 @@ async def compile_draft(registry: Registry, draft: Draft) -> Compiled:
         raise ServiceError(422, "MESSAGE_LIMIT", "The graph would exceed 64 local messages.")
     if sum(s.role == Role.SYNTHESIS for s in specs.values()) > 1:
         raise ServiceError(422, "MULTIPLE_REPORTS", "Choose one final synthesis.")
+    if (
+        draft.provider_mode == "ollama"
+        and not proposed
+        and not any(s.role == Role.ANALYSIS for s in specs.values())
+    ):
+        raise ServiceError(422, "NO_INFERENCE_TASK", "Ollama requires an analysis task.")
     return Compiled(
         layout, specs, source, frozenset(members), planner or next(iter(specs.values())).agent
     )

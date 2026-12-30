@@ -40,6 +40,7 @@ class Ticket:
     deadline: datetime
     generation: int
     worker: UUID | None = None
+    inference: bool = False
 
 
 @dataclass(frozen=True)

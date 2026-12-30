@@ -123,3 +123,24 @@ async def test_probe_and_nonterminal_response() -> None:
         )
         with pytest.raises(ProviderError, match="INVALID_RESPONSE"):
             await infer(OllamaAdapter(BASE, client), req)
+
+
+def test_ledger_guard_and_idempotence() -> None:
+    from datetime import UTC, datetime
+
+    from inferencegrid.inference.ledger import admit, reconcile
+    from inferencegrid.inference.provider import InferenceResponse
+    from inferencegrid.persistence.models import InferenceCall, Workflow
+
+    row = Workflow(tokens_used=10, tokens_reserved=0, limits={"token_budget": 100}, revision=1)
+    first = InferenceCall(mode="test")
+    assert admit(row, first, 90)
+    assert not admit(row, InferenceCall(), 1)
+    now = datetime.now(UTC)
+    response = InferenceResponse(
+        provider="fixture", mode="deterministic-test", input_tokens=10, output_tokens=2, text="{}"
+    )
+    reconcile(row, first, now, response, None)
+    reconcile(row, first, now, None, "TIMEOUT")
+    assert (row.tokens_used, row.tokens_reserved, first.charged) == (22, 0, 12)
+    assert admit(row, InferenceCall(), 78)

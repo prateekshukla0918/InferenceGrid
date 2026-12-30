@@ -1,5 +1,23 @@
 # Interview guide
 
+## Phase 4 implementation questions
+
+**Why add a broker if PostgreSQL owns the graph?** The scheduler produces ready task references. Redis wakes competing consumers with free slots. PostgreSQL checks whether each delivery can become an attempt. Rebuilding broker entries does not require inventing workflow state.
+
+**Why a stream over Pub/Sub or a list?** Pub/Sub has no history for an offline consumer. A destructive list pop can lose unfinished work. A stream group remembers deliveries in a pending list until ACK. XAUTOCLAIM lets another reader inspect abandoned entries without deciding whether it may run them.
+
+**What can go wrong with a dual write?** Publishing first can expose a rolled-back task. Committing first can strand it on a crash. The outbox commits intent with readiness. The relay can retry publication, including after a successful XADD whose confirmation was lost. A due scan also catches a lost confirmed message. This gives at-least-once behavior within the workflow lifetime.
+
+**Why is an ACK insufficient for exactly-once execution?** A server can commit then lose its reply. A worker can exit before ACK. Another worker can receive the same logical dispatch under a new ID. Workflow locks, unique generation and winner constraints and an atomic context transaction protect accepted state. External side effects would require their own idempotency and compensation.
+
+**What if a paused process resumes?** A heartbeat indicates recent contact. A lease conveys time-limited authority for one attempt. Missing a heartbeat does not immediately authorize another attempt. After lease expiry an eligible task advances its generation. The old process cannot renew, write a patch, release a child or replace a winner. The [termination demo](DEMO_WORKFLOW.md) exercises this boundary.
+
+**Where does backpressure act?** The producer considers worker slots, per-run limits, global capacity, outstanding offers and stream depth. Workers read one item per free slot. PostgreSQL checks capacity again on claim. A large pending count can indicate slow processing or an ACK delay. Queue wait, occupied slot time and CPU usage measure different things.
+
+**Why did two workers deliver a modest gain?** Planner, verifier and synthesis are serial. Only three analyses overlap. The control plane still serializes short transactions. [Measured results](BENCHMARKS.md) show lower queue wait and utilization with additional resident memory. These numbers apply to rule-based agents on one host.
+
+**What is the security boundary?** The API separates owner cookies, operator reads and worker bearer sessions. The bootstrap authorizes registration. The instance token authorizes scoped operations. Local workers have access to a private broker and reviewed fixtures, so a compromised host remains outside the trust model.
+
 ## Phase 3 implementation questions
 
 **What does a DAG express?** A directed edge A → B means B requires successful completion of A. No directed cycle may exist. Disconnected components can run independently. In a diamond, both branches must finish before the join.

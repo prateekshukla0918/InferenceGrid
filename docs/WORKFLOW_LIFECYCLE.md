@@ -1,6 +1,14 @@
 # Workflow, task and attempt lifecycle
 
-State contract for the [scheduler](ARCHITECTURE.md). A workflow identifies one run, a task identifies one logical unit of work and an attempt identifies one physical execution. Phase 3 implements local execution. References to distributed leases, workers, retries, checkpoints and dispatch below describe the future profile.
+State contract for the [scheduler](ARCHITECTURE.md). A workflow identifies one run, a task identifies one logical unit of work and an attempt identifies one physical execution. Phase 4 adds [distributed execution](DISTRIBUTED_EXECUTION.md). General retries, checkpoint restoration and inference accounting remain future work.
+
+### Current distributed profile
+
+The database clock governs all deadlines. READY inserts an outbox row. A valid claim closes it, increments the physical attempt ordinal to match the generation and binds an authenticated worker and lease. While the workflow and task are RUNNING, heartbeats may extend that same generation before expiry. A stale worker loses API access. Its unresolved lease must still expire.
+
+Cancellation closes waiting offers immediately. No further completion can pass the workflow lock after CANCELLING. The scheduler closes active attempts and marks the workflow CANCELLED. A workflow deadline takes precedence over a task timeout. A hard task deadline records TIMED_OUT. An earlier lease expiry records LOST. With allowance left, RUNNING → RETRY_WAIT → READY occurs within a single commit. RETRY_WAIT appears in events only. The replacement has a fresh dispatch, attempt and generation. Without allowance the task fails under the existing failure policy.
+
+A shutdown signal stops reads and drains active work with renewals. Failure to drain leaves lease expiry responsible for recovery. A late completion receives a deferred disposition and leaves the original Redis entry for inspection. Only committed result transactions mutate authoritative agent context or release successors.
 
 The following tables are exhaustive. Every unlisted edge is invalid. A replay of an already accepted command with identical identity and content returns the recorded disposition without a second transition or event. Other illegal commands return `409 INVALID_TRANSITION`. Internal races reload state and re-evaluate eligibility.
 
@@ -63,7 +71,9 @@ Claiming immediately creates a RUNNING attempt with a unique ID, ordinal, worker
 
 **Terminal** — SUCCEEDED, FAILED, TIMED_OUT, LOST, CANCELLED. A late result for LOST, even if otherwise correct, is fenced out. A subsequent try has a different attempt ID. A failed provider call followed by successful fallback can still belong to a single SUCCEEDED attempt.
 
-## Policy and race resolution
+## Target policy and race resolution
+
+The following target includes Phase 5–6 work. The current distributed profile above uses six-second leases, immediate bounded reissue for loss only and cancellation on the next scheduler pass. There is no generalized retry schedule, checkpoint journal or provider usage settlement.
 
 - **Dependency rule.** Edges are mandatory AND dependencies. A join cannot run on partial input. In the default `fail_fast` policy, a permanent task failure marks blocked descendants SKIPPED, cancels other unfinished work, closes active attempts and sets FAILED. In explicit `continue_independent` mode, skip the blocked descendants, run unrelated branches and mark the workflow FAILED when all settle. Expose successful partial artifacts with their status, never as a completed report.
 - **Retry schedule.** Default three attempts total per task, including the first. For failed ordinal `n` choose seeded full jitter in `[0, min(30, 2^(n-1))]` seconds, honor a longer provider retry hint, then persist the sampled due time. Allow temporary transport errors, overload, attempt timeouts and lost workers. Deny schema errors, forbidden tools, invalid evidence, exhausted budgets and uncertain non-idempotent effects. Admission requires time for a useful retry within the remaining deadline. Every retry spends the same workflow budget.

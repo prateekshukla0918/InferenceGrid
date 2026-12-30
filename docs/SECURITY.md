@@ -1,5 +1,14 @@
 # Security and trust boundaries
 
+## Phase 4 worker trust
+
+The supported deployment is a single trusted host. Workers run reviewed code under local operating-system permissions, with private Redis access and loopback HTTP. They require no PostgreSQL login. Processes sharing a checkout and user account may still read its private files. There is no sandbox between tenants or against a malicious local administrator. Never give a workflow author the worker key, socket access or shell control.
+
+- The helper uses a restrictive umask, disables TCP and generates distinct bootstrap keys in ignored development and test directories. For an existing service inject `IG_WORKER_SECRET` privately, at least 32 high-entropy ASCII characters, and use Redis ACLs. Local HTTP bearer values are unencrypted. Keep the listener on loopback. Restrict internal routes at any proxy.
+- A bootstrap key admits new workers for the configured pool. The registration response carries a fresh random token. PostgreSQL keeps its SHA-256 digest. Subsequent calls check the token, worker ID, instance and liveness. A stolen bootstrap key can register a new trusted process. Rotate it and retire compromised sessions separately. A changed bootstrap key alone does not revoke active worker tokens.
+- Worker identity permits scoped execution, never general context writes. The API validates agent membership, capability, immutable input, output shape and lease before accepting work. Treat workers as trusted to compute honestly. A broker writer can still disrupt availability. Mutually authenticated transport and independent service accounts remain deployment work.
+- Workers and the API log identifiers and dispositions without payloads, headers, connection strings or authentication tokens. Only operators can list fleet data. Ordinary users inspect attempts inside their own workflows. SIGTERM is cooperative and cannot reverse external actions.
+
 ## Phase 1 controls and limits
 
 The backend is for private local use. The full threat model below includes planned controls for later components. No penetration test or public deployment review has been performed.

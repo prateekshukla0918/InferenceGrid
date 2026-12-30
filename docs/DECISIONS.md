@@ -161,3 +161,13 @@ Status for ADR-001 through ADR-010 — accepted for design in Phase 0, pending i
 - **Disadvantages** — A long transaction or large context would increase contention. Template growth and message budgets restrict executable graph size.
 - **Trade-off** — Keep structural limits from Phase 0 and the stricter local Phase 2 message ceiling. One local attempt is allowed. There is no automatic crash replay.
 - **Revisit when** — Distributed retry, recovery, larger sources or model turns require additional admission budgets and reconciliation.
+
+## ADR-017 · A single control plane and authenticated pull workers
+
+Accepted for Phase 4. Extends ADR-015 and ADR-016. The Phase 3 heap and process-local semaphore cannot authorize independent worker processes. PostgreSQL already owns context revisions, task state and winning attempts.
+
+- **Decision** — Keep one loopback API, with separate asynchronous scheduling and relay loops. Use PostgreSQL row locks and a transaction-level advisory lock for distributed capacity and lease decisions. Let workers pull references through one Redis Streams group and request work and settlement over authenticated HTTP.
+- **Alternatives** — Direct worker database writes would spread write credentials and policy. Pub/Sub can lose offline notifications. A list would need separate tracking of readers, abandoned entries and acknowledgement.
+- **Consistency** — Persist READY and dispatch intent together. Publish after commit and reconcile by generation. Stage computation outside the database and materialize agent protocol receipts only inside fenced acceptance. A lost attempt retains diagnostic lifecycle events without granting it an authoritative context entry.
+- **Cost** — Extra HTTP traffic and serialized control transactions bound throughput. The relay scans a bounded set of ready tasks. A single local bearer bootstrap and loopback transport require a trusted host. No global priority or exactly-once external effect is promised.
+- **Revisit** — Reconsider the lock, session distribution, worker isolation and scheduling topology before allowing multiple control planes or mutually untrusted hosts. Generalized retry and checkpoint policy remain deferred.

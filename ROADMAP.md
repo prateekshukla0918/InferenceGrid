@@ -1,6 +1,6 @@
 # Development roadmap
 
-Phases 0–3 cover architecture, the authenticated backend, agent collaboration and single-process DAG execution. See [verification and delivery status](PROGRESS.md) for publication and CI results. Phases 4–9 remain planned. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
+Phases 0–4 cover architecture, the authenticated backend, agent collaboration, DAG execution and [distributed workers](docs/DISTRIBUTED_EXECUTION.md). See [verification and delivery status](PROGRESS.md) for publication and CI results. Phases 5–9 remain planned. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
 
 ## Phase 0 · Architecture and project initialization
 
@@ -45,7 +45,7 @@ Phases 0–3 cover architecture, the authenticated backend, agent collaboration 
 - **Tasks** — Add worker registrations, service authentication, heartbeat and lease handling, transactional outbox, relay, Redis consumer groups, bounded reads, pressure control, drain and queue metrics. Extend trace context to consumers.
 - **Tests** — Concurrent claim race, duplicate stream entries, forged worker, over-capacity reads, stalled publication, graceful shutdown and two-worker execution.
 - **Acceptance** — Two workers consume the same pool within configured slots. A committed READY task survives a transient publish failure. No duplicate winner is possible in the tested races.
-- **Exit** — Replay the local fixture graph over Streams and reconcile all claims, events, pending entries and slots.
+- **Exit** — Verify [independent workers and disruption scenarios](docs/DEMO_WORKFLOW.md), durable outcomes, drained queues and [one versus two worker measurements](docs/BENCHMARKS.md). Stop after publication and hosted verification. Phase 5 needs separate authorization.
 
 ## Phase 5 · Intelligent inference engine
 

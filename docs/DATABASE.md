@@ -40,7 +40,18 @@ Deleting a draft cascades its messages and events and removes the context. Accou
 
 All transitions lock the workflow first. A conditional READY update and generation check fence claims. The attempt, winner, scoped patch, event sequence and affected dependency counts commit together. A rejected transaction publishes no new output. Timings use UTC. Event sequence defines the authoritative order. Only unused drafts can be deleted. Retain run records and results with the workflow pending future retention policy.
 
-Use `alembic upgrade head` through the locked environment. Readiness expects `0004`. The downgrade first restores the CREATED-only guard, so it refuses an executed database. Use rollback-only scratch schemas to test that path. The populated migration test verifies users, agent revisions, capabilities, workflows, context revision and message identity across the round trip.
+Use `alembic upgrade head` through the locked environment. Downgrading revision `0004` restores the CREATED-only guard, so it refuses an executed database. Use rollback-only scratch schemas to test that path. The populated migration test verifies users, agent revisions, capabilities, workflows, context revision and message identity across the round trip.
+
+## Implemented in revision 0005
+
+Readiness expects `0005`. The migration preserves local rows with nullable distributed fields. The isolated migration test carries a winning attempt, task result and prior context revision through a populated upgrade, downgrade and re-upgrade. Downgrade refuses distributed history.
+
+- `workflows.dispatch_pool` binds admission to a pool. Null keeps the local path.
+- `workers` stores name, unique process instance, pool, registration and heartbeat timestamps, session digest, capabilities, protocol, state and bounded capacity. A partial unique index protects live names per pool. Active workload is counted from running attempts.
+- `dispatch_outbox` stores each unique task generation, workflow and task foreign key, priority, due time, relay token and expiry, publication attempts, timestamps, Redis ID, failures, duplicates and closure. The due index covers open rows. A READY task and this record share one transaction.
+- `execution_attempts` gains worker and composite dispatch references, stream ID, input revision, renewal and expiry. A lease cannot exceed its hard deadline. Indexed live attempts drive capacity and expiry. The existing uniqueness guards still allow only one winner per logical task. A LOST attempt remains available for audit.
+
+The [relay and claim design](DISTRIBUTED_EXECUTION.md) describes coordination. Existing sequenced events carry generation, lease acquisition, expiry, ready and settlement details. No published migration was changed.
 
 ## Proposed full schema
 

@@ -1,5 +1,30 @@
 # Autonomous Repository Intelligence
 
+## Phase 4 · Real worker demonstrations
+
+After the [native setup](../README.md), start the private PostgreSQL cluster and test Redis, then run the following. No separate API process is required. The harness creates a fresh stream namespace and loopback listener per case. It uses synthetic test accounts, leaves database history intact and terminates only its own workers.
+
+```sh
+sh scripts/postgres.sh status || sh scripts/postgres.sh start
+IG_ENV=test sh scripts/redis.sh start
+IG_ENV=test uv run --locked alembic upgrade head
+IG_ENV=test uv run --locked python -m apps.demos.demo
+IG_ENV=test uv run --locked pytest -q tests/integration/test_processes.py
+```
+
+The workers execute the same planner, three analysis branches, mandatory verification join and synthesis as the local fixture. The harness checks six unique winners, edge ordering, six context revisions, two verified findings and empty pending and backlog counts on success. Test-only barriers report entry into specific worker stages. SIGUSR1 releases a barrier. SIGKILL and SIGTERM exercise different shutdown paths.
+
+| Case | Observed outcome on 30 December 2026 |
+| --- | --- |
+| A · Normal | `d43e9a04-249e-4c14-90ac-bfcd6efa9347` completed with two distinct workers on independent analysis branches and six winners. |
+| B · Termination | `4ceadfcc-f957-4b4a-bdee-be2c70b74cb0` lost a running planner. Its worker became STALE. The replacement claimed generation two 2,103.292 ms after termination, 104.658 ms after expiry. Seven attempts produced six winners. |
+| C · Duplicate | `d46a8c59-a50a-4618-aba3-b809d9d45d15` received the same dispatch under a second Redis ID. PostgreSQL recorded one duplicate, six READY events and six winners. |
+| D · Broker and publisher failure | `10f639a4-274a-4a91-a93a-016d5738a434` retained a READY outbox row through one failed connection to an absent private socket. The relay switched back to live Redis, published and deliberately skipped confirmation. Expiring only that reservation triggered a third offer. One duplicate was discarded. Six winners committed. |
+| E · Cancellation | `3241a389-e2bd-49ca-8645-1d6593233382` preserved the committed planner and cancelled one executing analysis, two READY siblings and two dependent tasks. Only two attempts existed. No further context or winner was accepted. |
+| Graceful drain | `8d154ad3-a4f6-4cba-bed1-918b2e884f0e` drained one planner to OFFLINE and another worker completed the graph with three generated branches. |
+
+The process tests also kill a reader before claim and a worker after commit but before ACK. Reclamation leaves six total attempts in both cases. Separate transactional tests submit stale completions, recheck shared context and exhaust the replacement allowance. The outage case isolates the publisher connection and uses a confirmation hook. It does not stop another application's Redis or simulate a host power failure.
+
 ## Phase 3 flagship demonstration
 
 After completing the [local setup](../README.md), run the following from the repository root. No HTTP server is needed for these four scenarios.

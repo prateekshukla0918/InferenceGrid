@@ -4,11 +4,11 @@
 
 InferenceGrid coordinates specialized agents through typed messages, a PostgreSQL registry and a versioned workspace. A local example reads two approved fixture files, checks each claim against the source and produces a report.
 
-**Phase 3 · Local DAG orchestration.** Submit an owned workflow, validate its dependencies and start a bounded AsyncIO execution. PostgreSQL records every task, physical attempt, dependency, message and state change. The six-task review runs three analyses concurrently and verifies their findings before synthesis. The four roles use deterministic rules. Distributed workers, real model inference and a dashboard remain planned. See [progress](PROGRESS.md) and the [roadmap](ROADMAP.md).
+**Phase 4 · Distributed execution.** Run the six-task review locally or across independent workers. Both modes use the custom DAG scheduler, PostgreSQL and deterministic agents. Distributed mode adds Redis Streams, authenticated worker sessions and fenced leases. See the [design](docs/DISTRIBUTED_EXECUTION.md), [progress](PROGRESS.md) and [roadmap](ROADMAP.md).
 
 ## Run locally
 
-Use Python 3.12, uv and native PostgreSQL 17 tools. On Apple Silicon with Homebrew, install any missing prerequisites with `brew install python@3.12 uv postgresql@17`. Redis, containers, Node.js, model downloads and paid services are unnecessary. Run from the repository root. Use a short checkout path for the PostgreSQL Unix socket.
+Use Python 3.12, uv and native PostgreSQL 17 tools. On Apple Silicon with Homebrew, install any missing prerequisites with `brew install python@3.12 uv postgresql@17`. Local execution requires only PostgreSQL. Distributed execution and the full integration suite also need Redis 7+. Run from a short checkout path for the private Unix sockets. No Docker Desktop or paid service is required.
 
 ```sh
 export PATH="$(brew --prefix postgresql@17)/bin:$PATH"
@@ -45,6 +45,27 @@ uv run --locked python scripts/dag_smoke.py
 
 The [demonstration](docs/DEMO_WORKFLOW.md) includes success, controlled failure, cancellation and expansion. These commands create synthetic accounts and durable test records. The live smoke script writes to the database of the running server. Read the [benchmark methodology](docs/BENCHMARKS.md) and [restart limitations](docs/WORKFLOW_LIFECYCLE.md) before interpreting results.
 
+### Run independent workers
+
+After the database setup above, stop the local API before switching profiles. Run these commands at the repository root. The optional native build needs a C toolchain, make, curl and shasum. It verifies the Redis source archive digest and builds the server and CLI under ignored `.local`. Skip the build if Redis 7+ and its CLI are already on PATH.
+
+```sh
+sh scripts/redis.sh install
+sh scripts/redis.sh start
+sh scripts/redis.sh status
+IG_ENV=test sh scripts/redis.sh start
+IG_EXECUTION_BACKEND=distributed uv run --locked python -m apps.api.main
+```
+
+Start each worker in its own terminal. The helper creates a separate private bootstrap credential for each environment. Each process registers a fresh instance.
+
+```sh
+IG_EXECUTION_BACKEND=distributed uv run --locked python -m apps.worker.main --name alpha
+IG_EXECUTION_BACKEND=distributed uv run --locked python -m apps.worker.main --name beta
+```
+
+Run `uv run --locked python scripts/dag_smoke.py` from another terminal. Alternatively use the standalone [failure demonstrations](docs/DEMO_WORKFLOW.md) on the test services with `IG_ENV=test uv run --locked python -m apps.demos.demo`. The harness starts its own loopback server and worker processes. Stop the interactive workers with Ctrl+C before stopping the API. Use `sh scripts/redis.sh stop` and `IG_ENV=test sh scripts/redis.sh stop` for the private services. See [capacity, timing, credentials and recovery](docs/DISTRIBUTED_EXECUTION.md).
+
 ### Replay the original Phase 2 collaboration example
 
 With the local cluster initialized, run these commands from the repository root. The API server can be stopped.
@@ -76,7 +97,7 @@ IG_ENV=test uv run --locked pytest -q tests/integration
 uv audit --locked
 ```
 
-Integration tests require the migrated test database. They exercise upgrade, downgrade to base and re-upgrade in a fresh rollback-only schema. Never run a base downgrade on populated data. For a new, empty disposable test database only, the explicit round trip is `IG_ENV=test uv run --locked alembic downgrade base` followed by `IG_ENV=test uv run --locked alembic upgrade head`.
+Integration tests require the migrated test database, the isolated test Redis instance and a worker credential. They exercise upgrade, downgrade to base and re-upgrade in a fresh rollback-only schema. Never run a base downgrade on populated data. For a new, empty disposable test database only, the explicit round trip is `IG_ENV=test uv run --locked alembic downgrade base` followed by `IG_ENV=test uv run --locked alembic upgrade head`.
 
 ## How a run will work
 
@@ -94,7 +115,7 @@ The [architecture diagrams](docs/ARCHITECTURE.md) show the proposed control, dat
 | --- | --- |
 | Control plane | Python 3.12, FastAPI, Pydantic, Uvicorn and AsyncIO |
 | Scheduling and agents | Kahn validation, a ready heap, durable joins, bounded AsyncIO execution and typed agent messages |
-| Storage and dispatch | PostgreSQL 17, SQLAlchemy and Alembic today, Redis Streams planned for Phase 4 |
+| Storage and dispatch | PostgreSQL 17, SQLAlchemy, Alembic, transactional outbox and Redis Streams |
 | Inference | Test-only echo adapter today, local model inference planned for Phase 5 |
 | Dashboard | React, TypeScript, Vite, pnpm and WebSockets with REST replay |
 | Development | uv, Ruff, mypy, pytest, native services or optional Docker Compose |
@@ -111,6 +132,6 @@ Start with the [requirements](docs/REQUIREMENTS.md) and [Autonomous Repository I
 | Interfaces and safeguards | [PostgreSQL schema](docs/DATABASE.md) · [API contracts](docs/API.md) · [Security and threat model](docs/SECURITY.md) |
 | Delivery | [Benchmarks](docs/BENCHMARKS.md) · [Roadmap](ROADMAP.md) · [Progress](PROGRESS.md) · [Contributing](CONTRIBUTING.md) |
 
-`apps/api` contains the control plane. `apps/web` is reserved for the dashboard. The [shared package](packages/inferencegrid/README.md) separates domain policy from HTTP. `tests/` includes unit and PostgreSQL integration checks. The GitHub workflow runs them on pushes to main and pull requests.
+`apps/api` contains the control plane, `apps/worker` runs the execution client and `apps/demos` holds the process harness. `apps/web` is reserved for the dashboard. The [shared package](packages/inferencegrid/README.md) separates domain policy from HTTP. GitHub Actions runs unit, PostgreSQL, Redis and process tests on main pushes and pull requests.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development standards and checks.

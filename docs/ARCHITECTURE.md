@@ -1,5 +1,19 @@
 # System architecture
 
+## Phase 4 execution boundary
+
+The API selects one backend at startup. The default uses the local supervisor below. Distributed mode uses one scheduler loop, an independent asynchronous relay and separate worker processes. The shared Execution service still validates the DAG, applies per-workflow limits, pins assignments, maintains incoming counts and commits accepted outputs. The backend binding persists on admission.
+
+```text
+Owner ── session + CSRF ──> FastAPI ─── transactional decisions ──> PostgreSQL
+                               ▲                                    │
+                       private HTTP                           READY + outbox
+                               │                                    │
+                        Worker processes <── Redis Streams <── API relay
+```
+
+Workers read one reference per free slot. Only the control plane supplies the scoped input and commits the typed response. The relay can be offline while the scheduler enforces cancellation and expiry. A broker restart can require another publication. Read the [delivery, capacity and fencing design](DISTRIBUTED_EXECUTION.md) and [ADR-017](DECISIONS.md). Later diagrams describe target components, including inference and visualization, beyond this implementation.
+
 ## Phase 3 local execution
 
 One FastAPI process owns a lifespan-managed `Supervisor`. A run is the same owned workflow row created by the draft API. Nine application tables now cover the catalog, workflow, message exchange, graph, attempts and events. The [demo](DEMO_WORKFLOW.md) uses the same admission and execution services as the API.

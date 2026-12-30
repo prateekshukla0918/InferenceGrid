@@ -2,12 +2,12 @@
 
 ## Implemented accounts and drafts
 
-The implementation sections describe the running API through Phase 3. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
+The implementation sections describe the running API through Phase 4. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
 
 | Method and path | Request and authorization | Response |
 | --- | --- | --- |
 | GET `/health/live` | Public | 200 `{status:"live"}` independent of PostgreSQL |
-| GET `/health/ready` | Public | 200 `{status:"ready"}` after a bounded database revision check, otherwise 503 |
+| GET `/health/ready` | Public | 200 `{status:"ready"}` after the database revision check and, in distributed mode, Redis PING. Otherwise 503. |
 | POST `/auth/register` | Trusted Origin and `{email,password}` | 201 `User`, 409 duplicate |
 | POST `/auth/login` | Trusted Origin and `{email,password}` | 200 session view and `ig_session` cookie, 401 on bad credentials |
 | GET `/auth/me` | Valid cookie | 200 session view including CSRF token and expiry |
@@ -22,7 +22,7 @@ The implementation sections describe the running API through Phase 3. Paths are 
 - `Summary = {id,name,state,provider_mode,revision,created_at}`. `Detail` adds the authored graph, limits, policy, event sequence and execution fields below. Drafts retain `CREATED` through edits. History is ordered newest first with UUID tie-breaking. A signed cursor binds owner and state filter.
 - Use the quoted ETag verbatim, for example `If-Match: "1"`. Missing revision returns 428, stale revision 412, non-draft mutation 409 and missing or foreign resource 404. Every supplied field replaces the prior value, including whole graphs and limits. Null and unknown fields are rejected. Deleting the draft releases the creation key. The [decision record](DECISIONS.md) covers this extension.
 - Draft storage checks node count, shapes, unique keys and edges, valid endpoints, self-links, nesting, snapshot ID syntax, time (1–600 s) and tokens (1–16,384). Agent IDs and capabilities are metadata until validation and start. Both operations check registry authorization, role-specific inputs and cycles.
-- A saved draft has not passed execution admission. Model management, worker controls, metrics and sockets remain unavailable.
+- A saved draft has not passed execution admission. Model management and WebSockets remain unavailable. Operator routes are enabled only in distributed mode.
 
 ## Implemented registry and history
 
@@ -99,6 +99,31 @@ Keep the draft node schema and pass a current owner agent UUID. `limits.concurre
 - `workflow.plan` takes a nonblank `question` and optional `goal` and `expand`. A graph may have one root planner. Expansion may request distinct `architecture`, `dependencies` and `performance` topics.
 - `analysis.text` accepts optional `topic` and `claim`. `repository.inventory` additionally requires that registered capability. Analysis and verification require `fixture.read`. Independent analysis roots and disconnected components are supported.
 - `evidence.verify` takes `{}` and derives inputs from direct analysis parents, including approved expansion. `report.compose` takes `{}` and one direct verifier parent. At most one synthesis node is allowed. Inputs and outputs are validated against the pinned role. See the [message budget](AGENT_PROTOCOL.md).
+
+## Implemented distributed operations
+
+Distributed mode adds three operator reads to the 28 public operations. A signed session with the PostgreSQL `operator` role is required. Registration of ordinary users always grants `owner`. No public role promotion exists.
+
+| Method and path | Result |
+| --- | --- |
+| GET `/workers` | Registered identities for this pool, process instance, name, creation and heartbeat timestamps, capabilities, protocol, state, capacity, active and free slots. |
+| GET `/workers/{worker_id}` | Same record or 404. |
+| GET `/metrics/queues` | Broker status, backlog and pending when reachable, registered, available, busy and stale workers, active and free slots, open offers, failures, repeats, expired leases and replacement generations. Cumulative counts include historical rows. |
+
+Owners still use the existing workflow endpoints with unchanged cookie and CSRF rules. Attempt views include nullable `worker_id`, `dispatch_id`, `stream_id`, `renewed_at` and `lease_until`. Workflow events include generation, acquisition metadata and duration where applicable. Foreign reads return 404. `/health/live` reports process availability. `/health/ready` requires revision `0005` and adds a Redis PING only in distributed mode. No available workers can coexist with a ready API.
+
+### Private HTTP on the loopback API
+
+These POST routes are registered only for distributed execution and omitted from public OpenAPI. They use bearer credentials independently of owner cookies. See typed bodies in `packages/inferencegrid/distributed/protocol.py`.
+
+| Path | Contract |
+| --- | --- |
+| `/internal/workers` | Bootstrap bearer and instance UUID, name, matching pool, protocol 1.0, capacity 1–4 and all five supported skills. Returns 201 with worker UUID and session token once. A reused instance or live name conflicts. |
+| `/internal/workers/{worker_id}/heartbeat` | Session bearer and `X-Worker-Instance` on this and subsequent calls. Send mode active, drain or offline and up to four active attempt IDs with generations. Returns only authorized IDs. |
+| `/internal/workers/{worker_id}/claim` | Typed dispatch, stream ID and reclamation flag. Returns execute with scoped work, defer for unresolved authority or ack for a resolved entry. |
+| `/internal/workers/{worker_id}/finish` | Attempt ID, generation and typed output or null for execution failure. Returns ack after disposition or defer when authority is absent. A lost response leaves the message pending. |
+
+Invalid credentials return 403, malformed bodies or missing headers 422, and transaction conflicts 409. The [control-plane design](DISTRIBUTED_EXECUTION.md) explains how deferred entries are rechecked.
 
 ## Full target contract
 
@@ -206,7 +231,7 @@ Example response to the first accepted start, with an illustrative server clock.
 }
 ```
 
-## Worker control
+## Proposed future worker control
 
 `WorkerView = {id, pool, state, capacity, busy, last_seen_at}`. Never return service credentials. Heartbeat times come from the server. Enforce the [lease rules](WORKFLOW_LIFECYCLE.md) for every attempt operation.
 

@@ -11,9 +11,10 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -87,3 +88,54 @@ class ExecutionEvent(Timestamped, Base):
     seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     kind: Mapped[str] = mapped_column(Text)
     correlation_id: Mapped[UUID]
+
+
+class AgentDefinition(Timestamped, Base):
+    __tablename__ = "agent_definitions"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "id", name="uq_agent_owner_id"),
+        UniqueConstraint("owner_id", "name", "version", name="uq_agent_version"),
+        CheckConstraint("version > 0 AND length(name) BETWEEN 1 AND 80", name="ck_agent_version"),
+        CheckConstraint(
+            "role IN ('planner','analysis','verifier','synthesis')", name="ck_agent_role"
+        ),
+        CheckConstraint(
+            "jsonb_typeof(config)='object' AND jsonb_typeof(tool_grants)='array'",
+            name="ck_agent_settings",
+        ),
+        Index(
+            "uq_current_agent", "owner_id", "name", unique=True, postgresql_where=text("current")
+        ),
+        Index("ix_agent_history", "owner_id", "created_at", "id"),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text)
+    version: Mapped[int]
+    role: Mapped[str] = mapped_column(Text)
+    current: Mapped[bool]
+    builtin: Mapped[bool]
+    enabled: Mapped[bool]
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    tool_grants: Mapped[list[str]] = mapped_column(JSONB)
+    capabilities: Mapped[list["AgentCapability"]] = relationship(
+        order_by="AgentCapability.capability", lazy="raise"
+    )
+
+
+class AgentCapability(Base):
+    __tablename__ = "agent_capabilities"
+    __table_args__ = (
+        CheckConstraint(
+            "version=1 AND capability IN ('workflow.plan','analysis.text','repository.inventory','evidence.verify','report.compose')",
+            name="ck_capability_v1",
+        ),
+        Index("ix_capability_lookup", "capability", "version", "agent_id"),
+    )
+    agent_id: Mapped[UUID] = mapped_column(
+        ForeignKey("agent_definitions.id", ondelete="CASCADE"), primary_key=True
+    )
+    capability: Mapped[str] = mapped_column(Text, primary_key=True)
+    version: Mapped[int] = mapped_column(primary_key=True)
+    constraints: Mapped[dict[str, Any]] = mapped_column(JSONB)

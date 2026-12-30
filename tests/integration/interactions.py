@@ -62,6 +62,7 @@ async def setup(
     roles: tuple[Role, ...] = tuple(Role),
     bounds: Bounds = DEFAULT_BOUNDS,
     snapshot: str = "a" * 64,
+    second_analyst: bool = False,
 ) -> Setup:
     await sign_in(client)
     owner = UUID((await client.get("auth/me")).json()["user"]["id"])
@@ -76,10 +77,22 @@ async def setup(
         agents[role] = UUID(
             (await client.post("agents", json=data)).raise_for_status().json()["id"]
         )
+    members = set(agents.values())
+    if second_analyst:
+        second = await client.post(
+            "agents",
+            json={
+                "name": "second",
+                "role": "analysis",
+                "capabilities": [{"capability": Skill.ANALYZE.value}],
+                "tool_grants": ["fixture.read"],
+            },
+        )
+        members.add(UUID(second.raise_for_status().json()["id"]))
     workflow = UUID((await create(client)).json()["id"])
     sessions = app.state.resources.sessions
     async with sessions.begin() as db:
         grant = await Workspace(db, owner, workflow).initialize(
-            agents[Role.PLANNER], frozenset(agents.values()), snapshot, bounds
+            agents[Role.PLANNER], frozenset(members), snapshot, bounds
         )
     return Setup(sessions, owner, workflow, agents, grant)

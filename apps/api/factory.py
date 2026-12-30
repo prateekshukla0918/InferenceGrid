@@ -8,7 +8,7 @@ from inferencegrid.observability.logging import configure
 from inferencegrid.persistence.database import make_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from . import auth, health, workflows
+from . import agents, auth, health, workflows
 from .dependencies import Resources
 from .http import ErrorEnvelope, RequestBoundary, register_errors
 from .throttle import Throttle
@@ -44,5 +44,6 @@ def create_app(settings: Settings) -> FastAPI:
     register_errors(app)
     app.include_router(health.router, prefix="/api/v1")
     app.include_router(auth.router, prefix="/api/v1")
+    app.include_router(agents.router, prefix="/api/v1")
     app.include_router(workflows.router, prefix="/api/v1")
     return app

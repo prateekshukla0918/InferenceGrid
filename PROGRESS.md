@@ -1,8 +1,16 @@
 # InferenceGrid progress
 
+## Phase 2 · Multi-agent collaboration
+
+**In progress.** Began from verified `9ae3e83` with a clean checkout, the established repository-local author, and local and remote main synchronized. All 34 Phase 1 tests, dependency audit, migration checks, documentation checks and the HTTP smoke test passed before editing.
+
+### Verified milestones
+
+1. **Registry** — Added immutable agent revisions, capability indexes, role and tool policies, owner-scoped discovery and REST management. Upgraded both private PostgreSQL databases to `0002` with no Alembic drift. Ruff, strict mypy and all 42 tests passed. Next, add typed messages, persisted receipts and optimistic context checks.
+
 ## Phase 1 · Backend foundation
 
-**Phase 1 complete · 30 December 2026.** Published to `main` from the Phase 0 baseline `42c88b2`. Local checks and hosted GitHub Actions passed. Git author settings were applied to this repository only. Phase 2 has not started.
+**Phase 1 complete · 30 December 2026.** Published to `main` from the Phase 0 baseline `42c88b2`. Local checks and hosted GitHub Actions passed. Git author settings were applied to this repository only.
 
 ### Local operation
 
@@ -33,7 +41,7 @@ The follow-up commit records these results. Identify it with `git log -1 --forma
 
 This release targets a trusted local environment. Rate limits are per process, logout revokes all devices, and deleting an unstarted draft removes its events. Graph storage does not establish scheduling eligibility. No public deployment or performance claim is made.
 
-Phase 2 has not started. After explicit authorization, add versioned agent definitions and capability matching, typed messages with replay protection, authorized bounded delegation and context revision checks. Verify conflicts and permissions using deterministic fixtures. Keep scheduling and distributed execution for their later phases.
+The Phase 2 work authorized after this handoff is recorded above. Scheduling and distributed execution remain deferred.
 
 ### Verified milestones
 

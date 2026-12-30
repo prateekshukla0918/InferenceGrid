@@ -34,3 +34,38 @@ def log_request(method: str, route: str, status: int, duration_ms: float) -> Non
             }
         ),
     )
+
+
+def log_interaction(
+    *,
+    workflow_id: UUID,
+    agent_id: UUID,
+    message_id: UUID | None,
+    correlation: UUID,
+    kind: str,
+    depth: int,
+    version: int,
+    duration_ms: float,
+    outcome: str,
+    reason: str | None = None,
+) -> None:
+    """Only engine-owned identifiers and reason codes belong here, never agent text."""
+    logger.info(
+        json.dumps(
+            {
+                "timestamp": datetime.now(UTC).isoformat(),
+                "service": "inferencegrid.agents",
+                "severity": "INFO",
+                "workflow_id": str(workflow_id),
+                "agent_id": str(agent_id),
+                "message_id": str(message_id) if message_id else None,
+                "correlation_id": str(correlation),
+                "event_type": kind,
+                "depth": depth,
+                "context_revision": version,
+                "duration_ms": round(duration_ms, 3),
+                "outcome": outcome,
+                "failure_code": reason,
+            }
+        )
+    )

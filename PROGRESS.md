@@ -7,6 +7,7 @@
 ### Verified milestones
 
 1. **Registry** — Added immutable agent revisions, capability indexes, role and tool policies, owner-scoped discovery and REST management. Upgraded both private PostgreSQL databases to `0002` with no Alembic drift. Ruff, strict mypy and all 42 tests passed. Next, add typed messages, persisted receipts and optimistic context checks.
+2. **Messaging and context** — Registry commits `beccd48` and `ff3bef5` reached main and passed [hosted verification](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52685410928). Added typed envelopes, the fixture-only provider boundary, owner-bound message and context projections, role and causal checks, deduplication and version-checked PostgreSQL writes. Both databases are at `0003`. All 50 tests passed, including a populated `0001` upgrade and a concurrent stale-context rejection. Next, bind the restricted fixture tools and four role implementations to the local transport and verify the demonstration.
 
 ## Phase 1 · Backend foundation
 

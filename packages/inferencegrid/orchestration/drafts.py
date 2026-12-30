@@ -36,9 +36,14 @@ class Drafts:
         )
 
     async def create(self, body: Draft, key: str) -> tuple[Workflow, bool]:
-        canonical = json.dumps(
-            body.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), allow_nan=False
-        )
+        # Keep creation keys replayable for drafts written before these limits existed.
+        identity = body.model_dump(mode="json")
+        if body.limits.concurrency == 2:
+            identity["limits"].pop("concurrency")
+        for item in identity["graph"]["nodes"]:
+            if item["timeout_seconds"] == 120:
+                item.pop("timeout_seconds")
+        canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), allow_nan=False)
         digest = hashlib.sha256(canonical.encode()).hexdigest()
         # The unique owner/key pair serializes concurrent first use. A replay must
         # never overwrite later edits, even when the original request body matches.

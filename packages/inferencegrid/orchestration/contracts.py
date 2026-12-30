@@ -52,6 +52,7 @@ class Node(StrictModel):
     capability: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,99}$")
     priority: int = Field(strict=True, ge=0, le=100)
     input: dict[str, JsonValue]
+    timeout_seconds: int = Field(120, ge=1, le=120, strict=True)
 
     @field_validator("input")
     @classmethod
@@ -84,6 +85,7 @@ class Graph(StrictModel):
 
 
 class Limits(StrictModel):
+    concurrency: int = Field(2, ge=1, le=4, strict=True)
     timeout_seconds: int = Field(600, ge=1, le=600, strict=True)
     token_budget: int = Field(16384, ge=1, le=16384, strict=True)
 

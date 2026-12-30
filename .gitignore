@@ -1,0 +1,57 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.kubeconfig
+.secrets/
+secrets/
+.netrc
+.npmrc
+.pypirc
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage*
+htmlcov/
+
+# Frontend and builds
+node_modules/
+.pnpm-store/
+*.tsbuildinfo
+.next/
+.vite/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+
+# Runtime data, private inputs and large models
+.local/
+.data/
+.snapshots/
+.ollama/
+*.gguf
+*.safetensors
+*.sqlite*
+*.rdb
+*.dump
+*.log
+benchmark-runs/
+
+# Editor and OS artifacts
+.DS_Store
+.idea/
+.vscode/
+*.swp

@@ -7,6 +7,7 @@
 ### Verified milestones
 
 1. **Graph and persistence** — Implemented adjacency lists, Kahn validation, deterministic heap order, guarded expansion and local state transitions. Applied additive `0004` to both PostgreSQL databases with no drift. All 80 tests passed. An isolated schema preserved populated `0003` data through upgrade, downgrade and re-upgrade. The original Phase 2 example still has 17 messages and four context revisions. Next, connect the task and attempt records to bounded local execution and the agent protocol.
+2. **Local orchestration** — `5b6d7e7` and `6ae882f` passed [hosted checks](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52720685423). Added claim-bound assignments, scoped concurrent agent inputs, atomic context publication and planner expansion, incremental join release, cancellation and failure handling. All 92 tests passed. The DAG command exercised completion, independent branch failure, cancellation and generated branches with three overlapping analysis slots. Next, expose the authenticated execution API and verify live HTTP behavior.
 
 ## Phase 2 · Multi-agent collaboration
 

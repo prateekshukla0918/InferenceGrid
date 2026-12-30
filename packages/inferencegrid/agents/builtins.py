@@ -80,7 +80,7 @@ class Planner(Agent[PlanInput, Plan]):
             raise ServiceError(422, "INVALID_REQUEST", "Supply a bounded review question.")
         # A proposal requests capabilities only. The host resolves concrete recipients.
         count = {"analysis": 1, "verification": 2, "report": 3}[body.goal]
-        return Plan(steps=(Skill.ANALYZE, Skill.VERIFY, Skill.REPORT)[:count])
+        return Plan(steps=(Skill.ANALYZE, Skill.VERIFY, Skill.REPORT)[:count], expand=body.expand)
 
 
 class Analyst(Agent[AnalysisInput, Analysis]):
@@ -90,9 +90,19 @@ class Analyst(Agent[AnalysisInput, Analysis]):
 
     async def process(self, body: AnalysisInput, access: Access) -> Analysis:
         observations = analyze(await access.files(), access.workflow_id)
-        # Carry the supplied hypothesis separately so the verifier can decline it.
-        observations.append(Finding(category="unverified", claim=body.claim))
+        if body.topic in ("architecture", "dependencies"):
+            path = "service.ini" if body.topic == "architecture" else "dependencies.txt"
+            observations = [f for f in observations if f.evidence and f.evidence.path == path]
+        else:
+            if body.topic == "performance":
+                observations = []
+            observations.append(Finding(category="unverified", claim=body.claim))
         return Analysis(findings=tuple(observations))
+
+
+async def inputs(body: VerificationInput, access: Access) -> Analysis:
+    sources = [Analysis.model_validate(await access.read(key)) for key in body.sources]
+    return Analysis(findings=tuple(f for source in sources for f in source.findings))
 
 
 class Verifier(Agent[VerificationInput, Verification]):
@@ -101,7 +111,7 @@ class Verifier(Agent[VerificationInput, Verification]):
     output_type = Verification
 
     async def process(self, body: VerificationInput, access: Access) -> Verification:
-        source = Analysis.model_validate(await access.read(body.analysis_id))
+        source = await inputs(body, access)
         files = await access.files()
         return Verification(
             snapshot_id=body.snapshot_id,
@@ -115,7 +125,7 @@ class Synthesizer(Agent[SynthesisInput, Report]):
     output_type = Report
 
     async def process(self, body: SynthesisInput, access: Access) -> Report:
-        source = Analysis.model_validate(await access.read(body.analysis_id))
+        source = await inputs(body, access)
         review = Verification.model_validate(await access.read(body.verification_id))
         if review.snapshot_id != body.snapshot_id:
             raise deny()

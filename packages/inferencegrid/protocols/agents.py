@@ -18,17 +18,27 @@ class Source(Contract):
     snapshot_id: Digest
 
 
+type Topic = Literal["architecture", "dependencies", "performance"]
+
+
 class PlanInput(Source):
+    expand: tuple[Topic, ...] = Field(default=(), max_length=3)
     question: Text
     goal: Literal["analysis", "verification", "report"] = "report"
 
 
 class AnalysisInput(Source):
+    topic: Topic | None = None
     claim: Text
 
 
 class VerificationInput(Source):
     analysis_id: UUID
+    additional: tuple[UUID, ...] = Field(default=(), max_length=11)
+
+    @property
+    def sources(self) -> tuple[UUID, ...]:
+        return (self.analysis_id, *self.additional)
 
 
 class SynthesisInput(VerificationInput):
@@ -44,10 +54,13 @@ class Task(Contract):
 
 
 class Plan(Contract):
+    expand: tuple[Topic, ...] = Field(default=(), max_length=3)
     steps: tuple[Skill, ...] = Field(min_length=1, max_length=3)
 
     @model_validator(mode="after")
     def bounded(self) -> Self:
+        if len(set(self.expand)) != len(self.expand):
+            raise ValueError("Repeated proposal")
         if self.steps != (Skill.ANALYZE, Skill.VERIFY, Skill.REPORT)[: len(self.steps)]:
             raise ValueError("Unsupported or recursive review")
         return self
@@ -136,6 +149,13 @@ class Delegation(Contract):
     task: Task
 
 
+class Assignment(Contract):
+    attempt_id: UUID
+    task: Task
+    parents: tuple[UUID, ...] = Field(max_length=31)
+    depth: int = Field(ge=0, le=3, strict=True)
+
+
 class Acceptance(Contract):
     context_revision: Revision
 
@@ -188,6 +208,7 @@ class Result(Contract):
 type Kind = Literal[
     "capability.discover",
     "task.delegate",
+    "task.assign",
     "task.accept",
     "agent.result",
     "context.update",
@@ -199,6 +220,7 @@ type Kind = Literal[
 type Payload = (
     Needs
     | Delegation
+    | Assignment
     | Acceptance
     | Result
     | ContextUpdate
@@ -210,6 +232,7 @@ type Payload = (
 PAYLOADS: dict[Kind, type[Payload]] = {
     "capability.discover": Needs,
     "task.delegate": Delegation,
+    "task.assign": Assignment,
     "task.accept": Acceptance,
     "agent.result": Result,
     "context.update": ContextUpdate,

@@ -52,15 +52,16 @@ class AssignedAccess:
         return (await self._space.read(self._agent.id, key)).value
 
     async def files(self) -> dict[str, bytes]:
-        if (
-            "fixture.read" not in self._agent.tool_grants
-            or "fixture.read" not in self._task.requirements.tools
-        ):
-            raise deny()
-        files = await asyncio.to_thread(read_fixture)
-        if snapshot(files) != self._task.input.snapshot_id:
-            raise ServiceError(409, "SOURCE_CHANGED", "Pinned source changed.")
-        return files
+        return await approved_files(self._agent, self._task)
+
+
+async def approved_files(agent: Definition, task: Task) -> dict[str, bytes]:
+    if "fixture.read" not in agent.tool_grants or "fixture.read" not in task.requirements.tools:
+        raise deny()
+    files = await asyncio.to_thread(read_fixture)
+    if snapshot(files) != task.input.snapshot_id:
+        raise ServiceError(409, "SOURCE_CHANGED", "Pinned source changed.")
+    return files
 
 
 class Delegator:

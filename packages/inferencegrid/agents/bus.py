@@ -13,16 +13,24 @@ from sqlalchemy.dialects.postgresql import insert
 
 from inferencegrid.errors import ServiceError
 from inferencegrid.observability.logging import log_interaction
-from inferencegrid.persistence.models import AgentMessage, ExecutionEvent, Workflow
+from inferencegrid.persistence.models import (
+    AgentMessage,
+    ExecutionAttempt,
+    ExecutionEvent,
+    Workflow,
+    WorkflowTask,
+)
 from inferencegrid.protocols.agents import (
     INPUTS,
     Acceptance,
     Analysis,
+    Assignment,
     Cancellation,
     ContextUpdate,
     Delegation,
     Envelope,
     Failure,
+    Finding,
     Plan,
     Report,
     Result,
@@ -85,6 +93,8 @@ def check_delegation(
     ):
         raise ServiceError(409, "REPEATED_DELEGATION", "Equivalent assignment already exists.")
     if isinstance(task.input, VerificationInput):
+        if task.input.additional:
+            raise deny()
         analysis = row.context.get(str(task.input.analysis_id))
         if not analysis or Entry.model_validate(analysis).role != Role.ANALYSIS:
             raise deny()
@@ -102,14 +112,24 @@ def check_delegation(
             raise deny()
 
 
+def combined(row: Workflow, body: VerificationInput) -> Analysis:
+    findings: list[Finding] = []
+    for key in body.sources:
+        entry = row.context.get(str(key))
+        if not entry or not isinstance(value := Entry.model_validate(entry).value, Analysis):
+            raise deny()
+        findings.extend(value.findings)
+    return Analysis(findings=tuple(findings))
+
+
 async def confirm_verdicts(row: Workflow, proposal: object, review: Verification) -> None:
     # A well-formed verdict alone cannot promote an unsupported claim.
     # This local profile can recheck the two bounded files at admission.
-    if not isinstance(proposal, Delegation) or not isinstance(
+    if not isinstance(proposal, Delegation | Assignment) or not isinstance(
         proposal.task.input, VerificationInput
     ):
         raise invalid()
-    source = Entry.model_validate(row.context[str(proposal.task.input.analysis_id)]).value
+    source = combined(row, proposal.task.input)
     if not isinstance(source, Analysis):
         raise invalid()
     try:
@@ -133,6 +153,29 @@ async def validate_route(
 ) -> int:
     payload = message.payload
     planner = grant.planner
+    if isinstance(payload, Assignment):
+        if (
+            not row.start_key
+            or sender.id != planner
+            or type(payload.task.input) is not INPUTS[recipient.role]
+            or payload.task.input.snapshot_id != grant.snapshot_id
+            or not rank(recipient, payload.task.requirements)
+            or not set(allowed_tools(recipient.role)) <= set(payload.task.requirements.tools)
+            or payload.depth > grant.limits.max_depth
+            or any(m.task_id == message.task_id for m in history)
+        ):
+            raise deny()
+        parents = [
+            m for m in history if m.task_id in payload.parents and isinstance(m.payload, Result)
+        ]
+        if (
+            len(parents) != len(payload.parents)
+            or len(set(payload.parents)) != len(payload.parents)
+            or message.causation_id != (parents[-1].message_id if parents else None)
+            or any(m.correlation_id != message.correlation_id for m in parents)
+        ):
+            raise invalid()
+        return payload.depth
     if isinstance(payload, Needs):
         if (
             history
@@ -172,7 +215,8 @@ async def validate_route(
     ):
         raise invalid()
     assigned = chain[0].recipient_agent_id
-    depth = 0 if assigned == planner else 1
+    initial = chain[0].payload
+    depth = initial.depth if isinstance(initial, Assignment) else int(assigned != planner)
     if isinstance(payload, (Cancellation, VerificationRequest)):
         if sender.id != planner or recipient.id != assigned:
             raise deny()
@@ -181,7 +225,7 @@ async def validate_route(
     match payload:
         case Acceptance():
             if (
-                not isinstance(parent.payload, Delegation)
+                not isinstance(parent.payload, Delegation | Assignment)
                 or payload.context_revision != row.context_revision
             ):
                 raise invalid()
@@ -190,13 +234,13 @@ async def validate_route(
             if (
                 not isinstance(parent.payload, Acceptance)
                 or recipient.role != Role.VERIFIER
-                or not isinstance(first, Delegation)
+                or not isinstance(first, Delegation | Assignment)
             ):
                 raise invalid()
             task = first.task.input
             if not isinstance(task, VerificationInput) or payload.snapshot_id != grant.snapshot_id:
                 raise deny()
-            analysis = Entry.model_validate(row.context[str(task.analysis_id)]).value
+            analysis = combined(row, task)
             if (
                 not isinstance(analysis, Analysis)
                 or tuple(f.id for f in analysis.findings) != payload.finding_refs
@@ -216,7 +260,7 @@ async def validate_route(
             if payload.namespace != message.task_id:
                 raise deny()
             expected = {
-                Role.PLANNER: "capability.discover",
+                Role.PLANNER: "task.accept" if row.start_key else "capability.discover",
                 Role.VERIFIER: "verification.result",
             }.get(sender.role, "task.accept")
             if parent.message_type != expected or (
@@ -226,12 +270,12 @@ async def validate_route(
             # Only a report derived from the two assigned context entries can be published.
             if isinstance(payload.patch, Report):
                 proposal = chain[0].payload
-                if not isinstance(proposal, Delegation) or not isinstance(
+                if not isinstance(proposal, Delegation | Assignment) or not isinstance(
                     proposal.task.input, SynthesisInput
                 ):
                     raise deny()
                 inputs = proposal.task.input
-                source = Entry.model_validate(row.context[str(inputs.analysis_id)]).value
+                source = combined(row, inputs)
                 review = Entry.model_validate(row.context[str(inputs.verification_id)]).value
                 if (
                     not isinstance(source, Analysis)
@@ -262,7 +306,8 @@ async def validate_route(
 
 
 class LocalBus:
-    def __init__(self, workspace: Workspace):
+    def __init__(self, workspace: Workspace, *, attempt: UUID | None = None):
+        self.attempt = attempt
         self.workspace = workspace
 
     async def submit(self, actor: UUID, message: Envelope) -> Receipt:
@@ -282,6 +327,31 @@ class LocalBus:
             raise deny()
         row = await space.workflow(lock=True)
         grant = space.grant(row)
+        if row.start_key:
+            # An admitted run has a separate host-only authority. Legacy direct submissions
+            # cannot write into it, even with a previously valid participant UUID.
+            attempt = await space.db.get(ExecutionAttempt, self.attempt) if self.attempt else None
+            assigned = await space.db.get(WorkflowTask, message.task_id)
+            if (
+                row.state != "RUNNING"
+                or not attempt
+                or not assigned
+                or assigned.workflow_id != row.id
+                or attempt.state != "RUNNING"
+                or attempt.task_id != assigned.id
+                or assigned.state != "RUNNING"
+                or attempt.generation != assigned.generation
+                or message.deadline != attempt.deadline
+                or message.correlation_id != row.trace_id
+                or isinstance(message.payload, Needs | Delegation)
+            ):
+                raise deny()
+            if isinstance(message.payload, Assignment) and (
+                message.payload.attempt_id != attempt.id
+                or message.recipient_agent_id != assigned.agent_id
+                or message.payload.depth != assigned.depth
+            ):
+                raise deny()
         sender = await space.participant(grant, actor)
         recipient = await space.participant(grant, message.recipient_agent_id)
         digest = hashlib.sha256(canonical(message)).hexdigest()

@@ -1,6 +1,32 @@
 # API v1 contract
 
-**Design only.** No routes, OpenAPI server or sockets exist yet. All paths below are relative to `/api/v1`, including private routes and WebSocket upgrades. JSON uses UTF-8, UUID strings, UTC RFC 3339 timestamps and integer counters. A suffix `?` denotes an optional field. Names in braces in paths are UUIDs. Reject malformed IDs, extra fields and oversized input. The [database map](DATABASE.md) identifies record sources.
+## Phase 1 implementation
+
+Only the following operations are implemented. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The extended contract below remains the target for future phases.
+
+| Method and path | Request and authorization | Response |
+| --- | --- | --- |
+| GET `/health/live` | Public | 200 `{status:"live"}` independent of PostgreSQL |
+| GET `/health/ready` | Public | 200 `{status:"ready"}` after a bounded database revision check, otherwise 503 |
+| POST `/auth/register` | Trusted Origin and `{email,password}` | 201 `User`, 409 duplicate |
+| POST `/auth/login` | Trusted Origin and `{email,password}` | 200 session view and `ig_session` cookie, 401 on bad credentials |
+| GET `/auth/me` | Valid cookie | 200 session view including CSRF token and expiry |
+| POST `/auth/logout` | Cookie, Origin and CSRF token when signed in | 204 and revoke all sessions. Missing cookie also returns 204. Invalid supplied credentials return 401. |
+| POST `/workflows` | Signed-in write, `Idempotency-Key` and `Create` | 201 `Detail` with Location and ETag, 200 identical replay, 409 conflicting replay |
+| GET `/workflows` | User, `limit`, `cursor` and optional `state=CREATED` | 200 `Page<Summary>`, invalid or foreign cursor 400 |
+| GET `/workflows/{workflow_id}` | Owner | 200 `Detail` and ETag, absent or foreign 404 |
+| PATCH `/workflows/{workflow_id}` | Owner write with `If-Match`, nonempty subset of `Create` | 200 updated `Detail` and incremented ETag |
+| DELETE `/workflows/{workflow_id}` | Owner write with `If-Match` | 204, remove unstarted draft and its events |
+
+- Send `Origin: http://127.0.0.1:8000` by default on register, login and cookie-authenticated writes. Include `X-CSRF-Token` from the login or me response on authenticated writes. Passwords must have 12–128 characters and at most 256 UTF-8 bytes. Errors follow the envelope below.
+- `Summary = {id,name,state,provider_mode,revision,created_at}`. `Detail` adds `graph,limits,failure_policy,event_seq`. Drafts retain `CREATED` through edits. No execution counters or simulated results are returned. History is ordered newest first with UUID tie-breaking. A signed cursor binds owner and state filter.
+- Use the quoted ETag verbatim, for example `If-Match: "1"`. Missing revision returns 428, stale revision 412, non-draft mutation 409 and missing or foreign resource 404. Every supplied field replaces the prior value, including whole graphs and limits. Null and unknown fields are rejected. Deleting the draft releases the creation key. The [decision record](DECISIONS.md) covers this extension.
+- Phase 1 checks node count, shapes, unique keys and edges, valid endpoints, self-links, nesting, snapshot ID syntax, time (1–600 s) and tokens (1–16,384). Agent IDs and capabilities are inert metadata. Registry authorization, capability-specific inputs, cycles and execution admission are deferred. The example below can be saved without installing a model or creating agents.
+- `/workflows/validate`, start, cancel, results, event feeds, agents, models, worker controls, metrics and sockets are unavailable. Do not interpret a saved draft as a validated executable graph.
+
+## Full target contract
+
+All paths below are relative to `/api/v1`, including future private routes and WebSocket upgrades. JSON uses UTF-8, UUID strings, UTC RFC 3339 timestamps and integer counters. A suffix `?` denotes an optional field. Names in braces in paths are UUIDs. Reject malformed IDs, extra fields and oversized input. The [database map](DATABASE.md) identifies record sources.
 
 ## Conventions
 

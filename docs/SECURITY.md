@@ -1,6 +1,16 @@
 # Security and trust boundaries
 
-This is a design threat model. Controls below are **required when the corresponding MVP feature lands**. No application controls have been implemented or penetration-tested. Keep the initial deployment private and loopback-bound.
+## Phase 1 controls and limits
+
+The backend is for private local use. The full threat model below includes planned controls for later components. No penetration test or public deployment review has been performed.
+
+- Registration normalizes email and always creates an owner. PostgreSQL enforces uniqueness. Argon2id uses 32 MiB, three passes and one lane. Offload to a thread with two concurrent hashing slots per process. The login path verifies a dummy hash for unknown users.
+- An ItsDangerous timed signature protects account ID, revocation epoch, explicit expiry and a random CSRF token. The payload is readable and contains no password or raw signing key. The `ig_session` cookie is HttpOnly, SameSite Strict, scoped to `/api/v1` and Secure for production. Default lifetime is one hour. Verify signature, age, expiry, enabled user and epoch on each authorized request. Logout increments the epoch under a row lock and clears the browser cookie. Key rotation invalidates all existing cookies.
+- Cookie-authenticated writes check a trusted Origin and a matching `X-CSRF-Token`. Registration and login require a trusted Origin too. No cross-origin browser access is enabled. Only loopback development can use plain HTTP. Production must set `IG_ENV=production` explicitly with externally managed credentials and HTTPS origins. Do not use the local profile behind a public proxy.
+- Fixed one-minute in-process windows limit registration and login together to 30 requests per source and 10 per normalized account. Draft operations have a 120-request per-user window. Counters reset on restart and do not coordinate multiple instances. Requests over 256 KiB are rejected before parsing.
+- Owner identity comes from the authenticated account. Draft queries, locks, creation retries and history cursors bind to it. A foreign draft is indistinguishable from an absent draft. No submitted code, URL, agent or model is invoked.
+- Local provisioning uses peer authentication over private Unix sockets and separate development and test roles. The operating-system owner controls the cluster. Keep generated environment files private. Structured request records omit raw paths, queries, bodies, headers, connection strings and exception text. A correlation UUID links responses to draft events. Future tracing should add separate trace and span fields and retain this request identifier.
+- Integration tests cover ownership, stale writes, revocation, expiry, origin and CSRF failures, redaction and database integrity. Still required before public use are shared abuse controls, TLS and proxy validation, managed secrets and rotation, monitoring, account recovery, backup verification and independent security review.
 
 ## Assets and boundaries
 

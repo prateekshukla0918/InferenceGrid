@@ -1,6 +1,22 @@
 # Interview guide
 
-These are design arguments. Describe the architecture in the future tense until each claim has runtime evidence.
+## Phase 1 implementation questions
+
+| Question | Explanation |
+| --- | --- |
+| Why FastAPI? | Typed inputs, dependency injection, lifespan hooks and generated OpenAPI let the gateway expose a narrow contract while sharing Python domain types with future workers. |
+| What makes a request asynchronous? | Awaiting psycopg through SQLAlchemy yields the event loop during network waits. Argon2 work runs in bounded background threads because it would block that loop. |
+| Where does a transaction end? | A request-scoped AsyncSession tracks ORM changes. The dependency exits its transaction before sending the response, committing successful changes and rolling back failures. Concurrent requests do not share mutable sessions. |
+| Why migrations? | Alembic versions the PostgreSQL schema independently of server startup. A scratch schema tests upgrade, rollback and replay. Drift checks compare ORM metadata with the migrated database. |
+| Authentication versus authorization? | The signed cookie and account lookup establish identity. Owner predicates and grants decide which records that identity may touch. Knowing a UUID gives no access. |
+| Why hash passwords instead of encrypting them? | Login needs a verification operation. Argon2id verifies a candidate against a salted, memory-intensive hash. Reversible encryption would require protecting a decryption key for all accounts. |
+| How does logout work across devices? | Increment the account epoch under lock. Every older signed session fails its next epoch check. This trades device-specific logout for one simple revocation operation and an account lookup per request. |
+| How do edits avoid lost updates? | Select the owned row for update and compare the ETag to its current revision before mutating. A concurrent stale writer receives 412. |
+| What do constraints and indexes buy? | Unique identity and creation keys handle races. Foreign keys prevent orphans. A composite index supports paginated owner history with creation time and UUID as a stable boundary. |
+| Liveness versus readiness? | A live process can answer HTTP while PostgreSQL is down. Readiness checks the installed revision with a deadline and returns 503 during an outage. |
+| How do you debug safely? | A validated UUID ties a response to a structured log and draft event. Route templates, status and duration support diagnosis without storing credentials or sensitive request bodies. |
+
+The remaining questions concern the proposed execution platform. Describe those interactions in the future tense until each has runtime evidence.
 
 ## Explain the system in a minute
 

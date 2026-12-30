@@ -1,8 +1,46 @@
 # InferenceGrid progress
 
+## Phase 1 · Backend foundation
+
+**Local verification complete.** Phase 1 started from synchronized local and remote `main` at `42c88b2`. The author identity is configured only in this repository. The Phase 0 section below is historical.
+
+### Local operation
+
+Check the private PostgreSQL cluster with `sh scripts/postgres.sh status`, start it if needed and run `uv run --locked python -m apps.api.main`. Draft editing and deletion follow ADR-011. Session and deployment choices follow ADR-012.
+
+### Publication milestones
+
+The implementation was split without changing the staged source tree. The final local pass on 30 December 2026 repeated the locked installation, Ruff lint and formatting, strict mypy, documentation checks, Alembic drift checks in both databases, 34 tests, actionlint and the dependency audit. An additional loopback smoke run on the test database passed for the 11-operation API.
+
+| Commit | Scope |
+| --- | --- |
+| `c2f8084` | Python package layout and reproducible tooling |
+| `3dc59bf` | Local PostgreSQL provisioning, ORM and initial migration |
+| `79fd8b3` | Passwords, signed sessions, revocation and request dependencies |
+| `052077d` | Draft ownership, creation replay and revision guards |
+| `1be7f3d` | FastAPI lifespan, routing, health and error handling |
+| `3897919` | Unit, integration and HTTP verification |
+| `b5e956c` | GitHub Actions with an isolated PostgreSQL 17 service |
+
+### Limitations and next work
+
+This release targets a trusted local environment. Rate limits are per process, logout revokes all devices, and deleting an unstarted draft removes its events. Graph storage does not establish scheduling eligibility. No public deployment or performance claim is made.
+
+Phase 2 has not started. After explicit authorization, add versioned agent definitions and capability matching, typed messages with replay protection, authorized bounded delegation and context revision checks. Verify conflicts and permissions using deterministic fixtures. Keep scheduling and distributed execution for their later phases.
+
+### Verified milestones
+
+1. **Tooling** — Python 3.12.16 and uv 0.13.13 created the locked environment. Imports for both packages, FastAPI and psycopg passed. Ruff lint and format checks, strict mypy on the initial modules and the Phase 0 documentation checker passed. Next, provision the isolated development and test databases and verify migrations.
+2. **Persistence and API foundation** — Provisioned a private PostgreSQL 17.12 cluster with peer authentication and distinct dev/test roles and databases. Revision `0001` applied to both. Downgrade to base and re-upgrade passed on the empty test database. `alembic check` found no drift. Lifespan-backed HTTP checks returned 200 for live and ready and a correlated 404 for an unknown route. Next, implement session and owner-scoped draft endpoints.
+3. **Authentication** — Four PostgreSQL-backed tests passed for normalized registration, Argon2id storage, login, protected session access, expired credentials, origin and CSRF checks, and logout across devices. Next, verify draft ownership and persistence.
+4. **Owner-scoped workflows and infrastructure** — Draft create, history, retrieve, patch and delete passed integration checks, including duplicate submissions, stale edits, foreign owners, event correlation and fresh lifespans. All 12 unit and 22 PostgreSQL integration cases passed, including a transactional clean-schema migration cycle and bounded readiness failure.
+5. **Delivery checks** — Started Uvicorn on loopback, verified the OpenAPI document and ran the HTTP smoke script against the development database. Both synthetic accounts logged out. Foreign access returned 404 and a replayed cookie returned 401. Stopped the HTTP server afterward. The pinned GitHub workflow passed actionlint 1.7.9 locally. Hosted execution remains unverified.
+6. **Clean-install and failure drills** — Repeated setup from a temporary copy containing only intended repository files. Both new databases migrated without drift. Ruff lint and formatting, strict mypy (36 files), 12 unit and 22 PostgreSQL tests passed. An independent non-editable install passed all 34 tests. Live HTTP readiness went 200 → 503 → 200 across a database restart while liveness stayed 200. Two distinct Uvicorn processes returned identical stored draft contents with the same valid session.
+7. **Review** — The documentation checker verified 33 Markdown files, 64 relative links, 6 JSON examples, roadmap coverage and lifecycle reachability. `uv audit --locked` reported no known vulnerabilities or adverse statuses among 46 packages. Screened all 79 candidate files for secret patterns and the four generated private URL/key values. No matches remained after replacing a fixed test canary with a random value. These checks do not constitute a production security assessment.
+
 ## Phase 0 · Architecture and project initialization
 
-**Complete.** The design and project foundation are published on `main`. Phase 1 is awaiting explicit instruction. No runtime implementation has begun.
+**Complete.** The design and project foundation were published on `main` before Phase 1 began.
 
 Assessment date — 30 December 2026, Asia/Kolkata. The workspace contained no checkout. The requested GitHub remote advertised no branches or prior commits. Cloning into the empty directory established `main` and `origin` at [prateekshukla0918/InferenceGrid](https://github.com/prateekshukla0918/InferenceGrid). No existing files or history were replaced.
 
@@ -61,8 +99,8 @@ The initial non-force push created `origin/main`. On 30 December 2026, `git ls-r
 
 This follow-up records that publication. Retrieve the receipt commit with `git log -1 --format=%H -- PROGRESS.md`. Use `git rev-parse HEAD` and `git ls-remote origin refs/heads/main` to compare the current tips. The full foundation passed `git log --check`, `git fsck --full` and a credential-pattern review of every historical blob and commit message. No Phase 0 blocker remains.
 
-### Pending work and exact next steps
+### Original Phase 0 handoff
 
-Phase 1 has not started. No runtime, provider, migration, integration, browser, security or performance test has run. All demo scenarios and benchmark comparisons remain pending. No paid account or GPU is required.
+At the end of Phase 0 no runtime, provider, migration, integration, browser, security or performance test had run. Demo scenarios and benchmark comparisons remain pending. No paid account or GPU is required.
 
-After explicit approval to start [Phase 1](ROADMAP.md), first select Python 3.12, define the root package and lock dependencies with uv. Next provision an isolated PostgreSQL 17 database and introduce reviewed migrations for users, draft workflows and events. Add settings validation, health and readiness, structured logging, sessions, ownership and history. Verify from a clean environment with redaction, cross-owner, persistence and migration tests. Leave worker and model services off until their phases.
+The approved [Phase 1](ROADMAP.md) work is recorded above. Worker and model services remain deferred until their phases.

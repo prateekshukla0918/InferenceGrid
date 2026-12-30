@@ -101,3 +101,23 @@ Status for ADR-001 through ADR-010 — accepted for design in Phase 0, pending i
 - **Disadvantages** — Duplicate computation and even duplicate provider charges remain possible. Handlers need stable keys.
 - **Trade-off** — Separate the database guarantee from external effects. Require downstream idempotency or explicit reconciliation for any future write tool.
 - **Revisit when** — A specific external system offers transactional integration or a non-repeatable side effect requires a different compensation protocol. Never infer end-to-end exactly-once execution from a transport guarantee.
+
+## ADR-011 · Phase 1 draft mutations and scope
+
+- **Context** — The original API describes creation, history and eventual execution. Phase 1 also needs safe update and removal before agents or execution exist.
+- **Selected approach** — Add PATCH and DELETE for owned CREATED drafts, require a matching revision ETag, and lock the row in the current transaction. Keep the typed graph as JSONB. Store one event per creation or update. Physical draft deletion removes its events and creation key.
+- **Alternatives considered** — Retain every edit as a new workflow, introduce an archive state, or implement the full task schema immediately.
+- **Advantages** — Prevents lost updates, preserves the agreed state machine and lets a developer author graphs before the registry exists.
+- **Disadvantages** — Deleted drafts have no audit history. Reusing a deleted creation key can create another draft. A syntactically valid draft can still be ineligible to run.
+- **Trade-off** — Defer capability authorization and cycle checks until their execution prerequisites exist. Require fresh validation before any eventual admission.
+- **Revisit when** — Audit retention, version history or collaborative editing becomes necessary. Running workflows will require cancellation and retention rules separate from draft deletion.
+
+## ADR-012 · Phase 1 authentication and deployment
+
+- **Context** — The local gateway needs revocable sessions, modest resource usage and PostgreSQL integration tests on an 8 GiB Mac.
+- **Selected approach** — Use signed timed cookies with an account epoch, per-session CSRF token and trusted origins. Use native PostgreSQL 17 over a private Unix socket with two databases locally. CI uses a disposable PostgreSQL service.
+- **Alternatives considered** — A session row per device, externally issued bearer tokens, or requiring a local container VM for database parity.
+- **Advantages** — One lookup checks disablement and revocation. No token material is stored in PostgreSQL. Developers can run all baseline checks without a container daemon.
+- **Disadvantages** — Logout revokes all devices. Local peer authentication assumes a trusted OS account. Users must install native PostgreSQL tools.
+- **Trade-off** — Keep the original cookie contract and use the same database engine in both environments while accepting different local and CI provisioning.
+- **Revisit when** — Device-specific logout, external identity providers, shared hosts or public deployment require different controls.

@@ -4,6 +4,8 @@ Proposed state contract for the [scheduler](ARCHITECTURE.md). One workflow ident
 
 The following tables are exhaustive. Every unlisted edge is invalid. A replay of an already accepted command with identical identity and content returns the recorded disposition without a second transition or event. Other illegal commands return `409 INVALID_TRANSITION`. Internal races reload state and re-evaluate eligibility.
 
+Phase 1 exposes the state names as typed enums. Only initial creation in CREATED, revision-checked editing within CREATED and deletion of an unstarted record are implemented. Deletion is a storage operation. No execution transition is enabled.
+
 ## Workflow
 
 | From | To | Guard and atomic effects |

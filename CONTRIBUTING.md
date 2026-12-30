@@ -1,27 +1,27 @@
 # Contributing to InferenceGrid
 
-Phase 0 contains design material and a documentation check. Future development commands below are contracts for Phase 1. No application package, server, migration or frontend exists yet.
+Use the [local setup](README.md) to initialize the isolated Phase 1 backend. Keep later-phase agent execution, worker and browser changes separate.
 
 ## Current documentation work
 
 Use relative Markdown links, valid Mermaid fences and strict JSON examples. Run `python3.12 scripts/check_docs.py` and `git diff --check` from the root. Inspect diagrams with a Mermaid 11 parser when editing them. Keep requirements, roadmap, ADRs, status and contract examples consistent. Record actual verification and skipped checks in [PROGRESS.md](PROGRESS.md).
 
-## Planned development commands
+## Development commands
 
-Use Python 3.12 with uv and a single committed `uv.lock`. Phase 1 will define a root `pyproject.toml` mapping the installable `inferencegrid` package to `packages/inferencegrid`. Configure a build backend, runtime dependencies and a default development group. Run `uv sync --locked` from the root to create `.venv` and install the project in editable mode. Run migrations against a dedicated local database. Do not rely on global pip packages.
+Use Python 3.12 with uv and the committed `uv.lock`. Hatchling packages `apps` and `packages/inferencegrid`. Run `uv sync --locked` at the root for the editable install including development dependencies. Use `uv sync --locked --no-dev` for runtime dependencies only. Migration and test commands require their own target databases.
 
-| Where | Planned command | Purpose |
+| Where | Command | Purpose |
 | --- | --- | --- |
 | Root | `uv run alembic upgrade head` | Apply reviewed migrations to the configured development database. |
-| Root | `uv run uvicorn apps.api.main:app --reload --host 127.0.0.1` | Start the local API when P1 provides the entry point. |
+| Root | `uv run python -m apps.api.main` | Start the API with validated host and port settings. |
 | Root | `uv run ruff format --check .` and `uv run ruff check .` | Verify Python formatting and lint. |
-| Root | `uv run mypy packages apps/api` | Check domain and API types. |
+| Root | `uv run mypy` | Check application, domain, test and script types. |
 | Root | `uv run pytest tests/unit` and `uv run pytest tests/integration` | Run deterministic and isolated service suites separately. |
 | Root | `uv run python -m inferencegrid.workers` | Launch an independent worker once P4 supplies it. |
 | `apps/web` | `pnpm install --frozen-lockfile` | Install pinned client dependencies after a manifest and lockfile exist. |
 | `apps/web` | `pnpm dev`, `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test`, `pnpm build` | Reserve scripts for local development, checks and production build. |
 
-In P1 record a compatible Node.js and pnpm version in the client tooling contract and pin exact versions when scaffolding the client. Use an app-local `pnpm-lock.yaml`. The dashboard arrives in P7. Keep frontend tooling optional for backend-only work.
+The worker and client commands are reserved for future phases. Node.js 26.14.0 and pnpm 12.26.0 are the locally observed pair. Revalidate and pin client versions and an app-local `pnpm-lock.yaml` when scaffolding the dashboard in P7.
 
 ## Code and review standards
 

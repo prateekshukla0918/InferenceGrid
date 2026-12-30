@@ -1,6 +1,6 @@
 # System architecture
 
-**Status — proposed in Phase 0.** The repository currently contains design documents and directory boundaries. All interactions below are future behavior. One workflow represents one execution. Rerunning a definition creates a new workflow ID. The first target is a single Mac running independent processes.
+**Phase 1 status.** The FastAPI control plane implements accounts, signed sessions, owner-scoped draft storage, correlated request logs and health checks. PostgreSQL holds three application tables. The execution diagrams below remain proposed. Eventually one workflow represents one execution. Rerunning a definition creates a new workflow ID. The first target is a single Mac running independent processes.
 
 ## System boundary
 

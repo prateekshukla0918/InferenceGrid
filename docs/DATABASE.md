@@ -1,6 +1,20 @@
 # PostgreSQL data model
 
-Proposed logical schema for PostgreSQL 17. No database, DDL or migration has been created. PostgreSQL owns durable state. Redis may lose every entry without losing the accepted workflow, its budget or its results. The cost is reconciliation and possible duplicate delivery.
+## Implemented in revision 0001
+
+PostgreSQL 17 owns durable state. Alembic creates three application tables and tracks its own revision. The API never creates tables on startup. See the [setup guide](../README.md) for migrations. The broader ER diagram and detailed catalog below describe the target design.
+
+| Table | Phase 1 columns and integrity |
+| --- | --- |
+| `users` | UUID PK, unique lowercase `email_normalized`, `password_hash`, checked `role`, nonnegative `session_epoch`, nullable `disabled_at` and `created_at`. The signed cookie references this account. There is no session token table. |
+| `workflows` | UUID PK, FK `owner_id`, name, state constrained to CREATED, JSONB graph in `definition` and JSONB `limits`, checked provider mode and failure policy, positive revision and event sequence, immutable creation key and digest, creation timestamp. Unique owner/key and B-tree on owner, creation time and UUID for backward history scans. |
+| `execution_events` | Composite PK `(workflow_id,seq)`, positive sequence, workflow FK with cascade on draft deletion, kind, request correlation UUID and creation timestamp. Only draft creation and update metadata are recorded. |
+
+Every request gets a short-lived async session with commit or rollback before response delivery. Insert-on-conflict serializes owner-scoped creation keys. A locked owner lookup and revision check prevent lost edits. Draft changes and their events commit together. Physical deletion is limited to CREATED drafts. Automated retention, task tables, catalog tables, checkpoints, Redis and outbox delivery are future work.
+
+## Proposed full schema
+
+The eventual Redis transport may lose every entry without losing the accepted workflow, its budget or its results. The cost is reconciliation and possible duplicate delivery.
 
 ## Relationships
 

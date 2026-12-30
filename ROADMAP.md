@@ -1,6 +1,6 @@
 # Development roadmap
 
-Phase 0 is a documentation and repository milestone. Everything from Phase 1 onward is planned. Each phase must pass its exit conditions before dependent work begins. Requirement IDs below identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
+Phase 0 is complete. Phase 1 has a working local backend. See [verification and delivery status](PROGRESS.md) for publication and CI results. Phases 2–9 are planned. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
 
 ## Phase 0 · Architecture and project initialization
 
@@ -15,10 +15,10 @@ Phase 0 is a documentation and repository milestone. Everything from Phase 1 onw
 
 - **Objective** — Provide an authenticated, durable foundation. Owns FR-01, FR-15, FR-17, NFR-02, NFR-05 and NFR-07.
 - **Dependencies** — Phase 0 and approval to begin implementation. Python 3.12, uv and isolated PostgreSQL 17.
-- **Tasks** — Package the shared library, lock dependencies, define client command conventions, add FastAPI settings, health/readiness, structured logs, error envelopes, relational sessions via user epochs, migrations for accounts, workflow records and events, and owner-scoped draft/history endpoints. Set up CI and optional Compose database.
+- **Tasks** — Package the shared library, lock dependencies, define client commands, add FastAPI settings, health/readiness, structured logs, error envelopes, signed cookies with account epochs, migrations for users, drafts and events, and owner-scoped history. Use isolated native PostgreSQL locally and a disposable service in CI. Compose remains optional and deferred.
 - **Tests** — Clean install, migration up/down on disposable data, startup without paid keys, validation errors, redaction, session revocation, cross-owner denials, deterministic pagination and reconnect persistence.
 - **Acceptance** — Two users can separately create and retrieve durable draft records. Request IDs link logs to events. Database failure changes readiness without exposing secrets.
-- **Exit** — A fresh checkout runs documented backend checks. Mark incomplete graph admission and execution routes unavailable until their phases.
+- **Exit** — Verify a clean install, passing backend checks, HTTP smoke test, documentation and synchronized Git delivery. Execution routes stay absent. Stop before Phase 2 until explicitly authorized.
 
 ## Phase 2 · Multi-agent engine
 

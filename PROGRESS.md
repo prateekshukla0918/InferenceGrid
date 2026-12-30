@@ -2,7 +2,7 @@
 
 ## Phase 1 · Backend foundation
 
-**Local verification complete.** Phase 1 started from synchronized local and remote `main` at `42c88b2`. The author identity is configured only in this repository. The Phase 0 section below is historical.
+**Phase 1 complete · 30 December 2026.** Published to `main` from the Phase 0 baseline `42c88b2`. Local checks and hosted GitHub Actions passed. Git author settings were applied to this repository only. Phase 2 has not started.
 
 ### Local operation
 
@@ -21,6 +21,13 @@ The implementation was split without changing the staged source tree. The final 
 | `1be7f3d` | FastAPI lifespan, routing, health and error handling |
 | `3897919` | Unit, integration and HTTP verification |
 | `b5e956c` | GitHub Actions with an isolated PostgreSQL 17 service |
+| `adfb8c9` | Setup guide, implementation contracts, decision records and verification milestones |
+
+GitHub confirmed the fast-forward to `adfb8c9bc04c5d26ba548689ea52094e4fc43317` on `main`. Local HEAD, the remote branch and the tracking ref matched with zero divergence. All original staged files except this updated progress record matched the pre-publication snapshot byte for byte.
+
+[Hosted Backend verification run 52680855961](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52680855961) completed successfully for that exact commit. The [PostgreSQL job](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52680855961/job/163034328563) passed all 13 steps, including locked installation, source and documentation checks, unit tests, the disposable database migration round trip and integration tests. No CI fixes were necessary. The local totals were 12 unit and 22 integration tests, with zero failures.
+
+The follow-up commit records these results. Identify it with `git log -1 --format=%H -- PROGRESS.md` and compare `git rev-parse HEAD` with `git ls-remote origin refs/heads/main` for the latest synchronization check.
 
 ### Limitations and next work
 
@@ -34,7 +41,7 @@ Phase 2 has not started. After explicit authorization, add versioned agent defin
 2. **Persistence and API foundation** — Provisioned a private PostgreSQL 17.12 cluster with peer authentication and distinct dev/test roles and databases. Revision `0001` applied to both. Downgrade to base and re-upgrade passed on the empty test database. `alembic check` found no drift. Lifespan-backed HTTP checks returned 200 for live and ready and a correlated 404 for an unknown route. Next, implement session and owner-scoped draft endpoints.
 3. **Authentication** — Four PostgreSQL-backed tests passed for normalized registration, Argon2id storage, login, protected session access, expired credentials, origin and CSRF checks, and logout across devices. Next, verify draft ownership and persistence.
 4. **Owner-scoped workflows and infrastructure** — Draft create, history, retrieve, patch and delete passed integration checks, including duplicate submissions, stale edits, foreign owners, event correlation and fresh lifespans. All 12 unit and 22 PostgreSQL integration cases passed, including a transactional clean-schema migration cycle and bounded readiness failure.
-5. **Delivery checks** — Started Uvicorn on loopback, verified the OpenAPI document and ran the HTTP smoke script against the development database. Both synthetic accounts logged out. Foreign access returned 404 and a replayed cookie returned 401. Stopped the HTTP server afterward. The pinned GitHub workflow passed actionlint 1.7.9 locally. Hosted execution remains unverified.
+5. **Delivery checks** — Started Uvicorn on loopback, verified the OpenAPI document and ran the HTTP smoke script against the development database. Both synthetic accounts logged out. Foreign access returned 404 and a replayed cookie returned 401. Stopped the HTTP server afterward. The pinned GitHub workflow passed actionlint 1.7.9 locally and the hosted checks recorded above.
 6. **Clean-install and failure drills** — Repeated setup from a temporary copy containing only intended repository files. Both new databases migrated without drift. Ruff lint and formatting, strict mypy (36 files), 12 unit and 22 PostgreSQL tests passed. An independent non-editable install passed all 34 tests. Live HTTP readiness went 200 → 503 → 200 across a database restart while liveness stayed 200. Two distinct Uvicorn processes returned identical stored draft contents with the same valid session.
 7. **Review** — The documentation checker verified 33 Markdown files, 64 relative links, 6 JSON examples, roadmap coverage and lifecycle reachability. `uv audit --locked` reported no known vulnerabilities or adverse statuses among 46 packages. Screened all 79 candidate files for secret patterns and the four generated private URL/key values. No matches remained after replacing a fixed test canary with a random value. These checks do not constitute a production security assessment.
 

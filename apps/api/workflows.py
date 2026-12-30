@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Response
@@ -38,6 +38,16 @@ class Detail(Draft):
     revision: int
     created_at: datetime
     event_seq: int
+    counts_by_state: dict[str, int]
+    queued_at: datetime | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    cancel_requested_at: datetime | None
+    deadline: datetime | None
+    error_code: str | None
+    generated_count: int
+    tokens_used: int = 0
+    tokens_reserved: int = 0
 
 
 class Page(BaseModel):
@@ -54,6 +64,14 @@ def detail(row: Workflow, response: Response) -> Detail:
             "revision": row.revision,
             "created_at": row.created_at,
             "event_seq": row.event_seq,
+            "counts_by_state": row.counts,
+            "queued_at": row.queued_at,
+            "started_at": row.started_at,
+            "finished_at": row.finished_at,
+            "cancel_requested_at": row.cancel_requested_at,
+            "deadline": row.deadline,
+            "error_code": row.error_code,
+            "generated_count": row.generated_count,
             "name": row.name,
             "graph": row.definition,
             "limits": row.limits,
@@ -81,7 +99,7 @@ async def history(
     store: Store,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     cursor: Annotated[str | None, Query(max_length=1024)] = None,
-    state: Literal["CREATED"] | None = None,
+    state: WorkflowState | None = None,
 ) -> Page:
     rows, following = await store.page(limit, cursor, state)
     return Page(

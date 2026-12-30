@@ -18,7 +18,14 @@ async def test_health_and_openapi(client: AsyncClient) -> None:
     spec = await client.get("http://127.0.0.1:8000/openapi.json")
     assert spec.status_code == 200
     assert "/api/v1/auth/login" in spec.json()["paths"]
-    assert not any("start" in path for path in spec.json()["paths"])
+    # Phase 3 admits one authenticated start operation. No other execution
+    # entry points or private scheduler controls belong in the public spec.
+    paths = spec.json()["paths"]
+    start = "/api/v1/workflows/{workflow_id}/start"
+    assert set(paths[start]) == {"post"}
+    assert paths[start]["post"]["security"] and "202" in paths[start]["post"]["responses"]
+    assert not any("start" in path for path in paths if path != start)
+    assert not any("/internal/" in path for path in paths)
 
 
 async def test_dependency_outage_is_bounded_and_redacted(settings: Settings) -> None:

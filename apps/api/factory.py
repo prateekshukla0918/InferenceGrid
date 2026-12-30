@@ -5,10 +5,11 @@ from fastapi import FastAPI
 from inferencegrid.authentication import Authentication
 from inferencegrid.config import Settings
 from inferencegrid.observability.logging import configure
+from inferencegrid.orchestration.runner import Supervisor
 from inferencegrid.persistence.database import make_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from . import agents, auth, collaboration, health, workflows
+from . import agents, auth, collaboration, execution, health, workflows
 from .dependencies import Resources
 from .http import ErrorEnvelope, RequestBoundary, register_errors
 from .throttle import Throttle
@@ -19,15 +20,19 @@ def create_app(settings: Settings) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         configure(settings.log_level)
         engine = make_engine(settings)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        supervisor = Supervisor(sessions, settings.local_slots)
         app.state.resources = Resources(
             settings,
-            async_sessionmaker(engine, expire_on_commit=False),
+            sessions,
             Authentication(settings),
             Throttle(),
+            supervisor,
         )
         try:
             yield
         finally:
+            await supervisor.shutdown()
             await engine.dispose()
 
     app = FastAPI(
@@ -46,5 +51,6 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(auth.router, prefix="/api/v1")
     app.include_router(agents.router, prefix="/api/v1")
     app.include_router(collaboration.router, prefix="/api/v1")
+    app.include_router(execution.router, prefix="/api/v1")
     app.include_router(workflows.router, prefix="/api/v1")
     return app

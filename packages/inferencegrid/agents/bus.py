@@ -17,6 +17,7 @@ from inferencegrid.persistence.models import (
     AgentMessage,
     ExecutionAttempt,
     ExecutionEvent,
+    TaskDependency,
     Workflow,
     WorkflowTask,
 )
@@ -346,12 +347,25 @@ class LocalBus:
                 or isinstance(message.payload, Needs | Delegation)
             ):
                 raise deny()
-            if isinstance(message.payload, Assignment) and (
-                message.payload.attempt_id != attempt.id
-                or message.recipient_agent_id != assigned.agent_id
-                or message.payload.depth != assigned.depth
-            ):
-                raise deny()
+            if isinstance(message.payload, Assignment):
+                parents = tuple(
+                    await space.db.scalars(
+                        select(TaskDependency.parent_id)
+                        .where(
+                            TaskDependency.workflow_id == row.id,
+                            TaskDependency.child_id == assigned.id,
+                        )
+                        .order_by(TaskDependency.parent_id)
+                    )
+                )
+                if (
+                    message.payload.attempt_id != attempt.id
+                    or message.recipient_agent_id != assigned.agent_id
+                    or message.payload.depth != assigned.depth
+                    or message.payload.parents != parents
+                    or message.payload.task.model_dump(mode="json") != assigned.spec["task"]
+                ):
+                    raise deny()
         sender = await space.participant(grant, actor)
         recipient = await space.participant(grant, message.recipient_agent_id)
         digest = hashlib.sha256(canonical(message)).hexdigest()

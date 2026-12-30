@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     allowed_origins: tuple[str, ...] = ("http://127.0.0.1:8000",)
     bind_host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
+    local_slots: int = Field(default=4, ge=1, le=4)
     readiness_seconds: float = Field(default=2, gt=0, le=5)
 
     @model_validator(mode="after")

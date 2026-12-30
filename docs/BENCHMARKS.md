@@ -1,5 +1,43 @@
 # Benchmark protocol
 
+## Phase 4 · Independent worker processes
+
+On 30 December 2026 five alternating pairs ran from clean commit `8a45f7f053957f06a60fbdc7cec2987972b83845`. The raw file `docs/measurements/phase4.json` contains the hardware and lockfile fingerprint, task-by-task measurements, workflow IDs, loss event and medians. The host was an Apple M3 with eight cores and 8 GiB RAM running arm64 macOS 27.2.1, Python 3.12.16, PostgreSQL 17.12 and Redis 8.12.2 over private sockets. Other desktop activity and thermal conditions were uncontrolled.
+
+```sh
+mkdir -p benchmark-runs/phase4
+IG_ENV=test uv run --locked python scripts/distributed_benchmark.py > benchmark-runs/phase4/results.json
+```
+
+Start the two test services and migrate the test database first. For each sample the harness starts a loopback API, launches fresh workers with one slot each, warms up once and measures one six-task review. The planner, three analyses, verifier and synthesizer use deterministic rules with the same 50 ms asynchronous wait at each invocation. Workflow concurrency is three, global capacity four. Heartbeats run every 200 ms, the stale threshold is 1 s and the lease lasts 2 s. Provisioning, draft creation, warmup and worker startup are excluded from elapsed time. Test records persist.
+
+| Pair | One worker, ms | Two workers, ms |
+| --- | ---: | ---: |
+| 1 | 591.570 | 513.768 |
+| 2 | 569.658 | 523.442 |
+| 3 | 563.216 | 530.556 |
+| 4 | 570.648 | 499.624 |
+| 5 | 568.861 | 511.062 |
+
+| Median | One worker | Two workers |
+| --- | ---: | ---: |
+| Workflow duration, ms | 569.658 | 513.768 |
+| Successful tasks per second | 10.533 | 11.678 |
+| Mean READY to claim, ms | 54.592 | 31.036 |
+| Mean READY to publication confirmation, ms | 51.865 | 27.995 |
+| Occupied slot time | 89.599% | 51.913% |
+| Peak active attempts | 1 | 2 |
+| Control process CPU, ms | 232.963 | 240.644 |
+| All workers CPU, ms | 19.424 | 23.624 |
+| Control process peak RSS, MiB | 136.938 | 136.938 |
+| Sum of worker peak RSS, MiB | 75.719 | 151.297 |
+
+PostgreSQL timestamps span queued to finished. Throughput divides six winners by that interval. The dispatch measure includes capacity waits, relay polling, XADD and the confirmation transaction up to its timestamp. It overlaps queue wait and may end after a fast claim. Active intervals span claim to settlement. Peak counts overlaps. Utilization divides summed active time by elapsed time times worker count. It measures slot occupancy, including waits and HTTP overhead.
+
+Process CPU deltas surround admission and terminal polling. Control CPU includes the harness. RSS uses process-lifetime high-water marks, including warmup. Summed worker peaks may occur at different times and include shared pages. Redis, PostgreSQL and other host processes are excluded. A separate SIGKILL probe measured 2,177.588 ms from the database timestamp immediately before termination to replacement claim, including 179.179 ms after lease expiry. One loss sample cannot characterize tail latency.
+
+Two workers reduced median duration by 9.8%. Only the three analyses could overlap. Higher concurrency reduced waits for dispatch capacity, while serial planner, verifier, synthesis and serialized database work limited the gain. The measurements do not isolate broker latency or establish CPU scaling. They say nothing about LLM throughput, multiple hosts or production loads.
+
 ## Phase 3 controlled local comparison
 
 Measured on 30 December 2026 at clean commit `9e85260d600f9487b20d52d3d2113aa10b0a2f47`. The host reported Apple M3, eight cores, 8 GiB, arm64 macOS 27.2.1 build 26B131, battery power, approximately 193 GiB free disk and 5,936 MiB swap in use both before and after sampling. Other applications and thermal conditions were uncontrolled. This is a small development measurement.

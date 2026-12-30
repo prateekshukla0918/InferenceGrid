@@ -1,0 +1,714 @@
+{
+  "host": {
+    "arch": "arm64",
+    "os": "macOS-27.2.1-arm64-arm-64bit",
+    "cores": 8,
+    "python": "3.12.16",
+    "cpu": "Apple M3",
+    "ram_bytes": "8589934592"
+  },
+  "postgres": "17.12 (Homebrew)",
+  "redis": "8.12.2",
+  "commit": "8a45f7f053957f06a60fbdc7cec2987972b83845",
+  "dirty": false,
+  "lock_sha256": "4e9b6ff6336a57a0b847636242f397b3b71994627e4d57587c5771dd9ea8737b",
+  "config": {
+    "fixture": "repository review",
+    "tasks": 6,
+    "delay_ms": 50,
+    "slots_per_worker": 1,
+    "workflow_slots": 3,
+    "global_slots": 4,
+    "heartbeat_s": 0.2,
+    "stale_s": 1.0,
+    "lease_s": 2.0,
+    "warmups_per_sample": 1
+  },
+  "medians": {
+    "1": {
+      "elapsed_ms": 569.658,
+      "tasks_per_second": 10.533,
+      "queue_ms": 54.592,
+      "confirmation_ms": 51.865,
+      "utilization_pct": 89.599,
+      "peak": 1,
+      "control_cpu_ms": 232.963,
+      "control_peak_mib": 136.938,
+      "workers_cpu_ms": 19.424,
+      "workers_peak_sum_mib": 75.719
+    },
+    "2": {
+      "elapsed_ms": 513.768,
+      "tasks_per_second": 11.678,
+      "queue_ms": 31.036,
+      "confirmation_ms": 27.995,
+      "utilization_pct": 51.913,
+      "peak": 2,
+      "control_cpu_ms": 240.644,
+      "control_peak_mib": 136.938,
+      "workers_cpu_ms": 23.624,
+      "workers_peak_sum_mib": 151.297
+    }
+  },
+  "loss": {
+    "workflow": "d90068b7-e397-4cb4-9723-3c873857eabe",
+    "stage": "executing",
+    "attempts": 7,
+    "lost": "bfc0d3be-ae23-4ade-8c8f-1d5855f17512",
+    "replacement": "b5c03f8d-7ac5-4975-9071-107a1fed4dda",
+    "reclaim_ms": 2177.588,
+    "expiry_to_claim_ms": 179.179
+  },
+  "runs": [
+    {
+      "pair": 1,
+      "workflow": "0b03cbe3-9626-4590-a6c2-fc2321e11004",
+      "workers": 1,
+      "elapsed_ms": 591.57,
+      "tasks_per_second": 10.143,
+      "queue_ms": 54.448,
+      "confirmation_ms": 51.639,
+      "utilization_pct": 90.143,
+      "peak": 1,
+      "control_cpu_ms": 254.337,
+      "control_peak_mib": 132.516,
+      "workers_cpu_ms": 20.232,
+      "workers_peak_sum_mib": 75.672,
+      "tasks": [
+        {
+          "task": "plan",
+          "worker": 0,
+          "started_ms": 11.815,
+          "active_ms": 79.711,
+          "queue_ms": 7.222,
+          "confirmation_ms": 4.439
+        },
+        {
+          "task": "architecture",
+          "worker": 0,
+          "started_ms": 101.453,
+          "active_ms": 80.634,
+          "queue_ms": 9.927,
+          "confirmation_ms": 6.952
+        },
+        {
+          "task": "dependencies",
+          "worker": 0,
+          "started_ms": 190.705,
+          "active_ms": 83.233,
+          "queue_ms": 99.179,
+          "confirmation_ms": 96.438
+        },
+        {
+          "task": "performance",
+          "worker": 0,
+          "started_ms": 281.599,
+          "active_ms": 84.81,
+          "queue_ms": 190.073,
+          "confirmation_ms": 187.469
+        },
+        {
+          "task": "verify",
+          "worker": 0,
+          "started_ms": 376.315,
+          "active_ms": 95.726,
+          "queue_ms": 9.906,
+          "confirmation_ms": 6.758
+        },
+        {
+          "task": "report",
+          "worker": 0,
+          "started_ms": 482.424,
+          "active_ms": 109.146,
+          "queue_ms": 10.383,
+          "confirmation_ms": 7.78
+        }
+      ]
+    },
+    {
+      "pair": 1,
+      "workflow": "d449d5aa-cd59-4251-ae30-f7e79f774056",
+      "workers": 2,
+      "elapsed_ms": 513.768,
+      "tasks_per_second": 11.678,
+      "queue_ms": 29.5,
+      "confirmation_ms": 26.647,
+      "utilization_pct": 52.248,
+      "peak": 2,
+      "control_cpu_ms": 240.644,
+      "control_peak_mib": 134.547,
+      "workers_cpu_ms": 24.321,
+      "workers_peak_sum_mib": 151.297,
+      "tasks": [
+        {
+          "task": "plan",
+          "worker": 1,
+          "started_ms": 11.628,
+          "active_ms": 78.143,
+          "queue_ms": 6.981,
+          "confirmation_ms": 4.318
+        },
+        {
+          "task": "performance",
+          "worker": 0,
+          "started_ms": 98.868,
+          "active_ms": 83.236,
+          "queue_ms": 9.097,
+          "confirmation_ms": 6.457
+        },
+        {
+          "task": "dependencies",
+          "worker": 1,
+          "started_ms": 110.049,
+          "active_ms": 92.132,
+          "queue_ms": 20.278,
+          "confirmation_ms": 17.187
+        },
+        {
+          "task": "architecture",
+          "worker": 0,
+          "started_ms": 210.655,
+          "active_ms": 86.048,
+          "queue_ms": 120.884,
+          "confirmation_ms": 118.341
+        },
+        {
+          "task": "verify",
+          "worker": 1,
+          "started_ms": 306.255,
+          "active_ms": 100.548,
+          "queue_ms": 9.552,
+          "confirmation_ms": 6.655
+        },
+        {
+          "task": "report",
+          "worker": 0,
+          "started_ms": 417.009,
+          "active_ms": 96.759,
+          "queue_ms": 10.206,
+          "confirmation_ms": 6.924
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "workflow": "785cbccf-3aa3-4391-aa3d-43d91cbd4c7b",
+      "workers": 2,
+      "elapsed_ms": 523.442,
+      "tasks_per_second": 11.463,
+      "queue_ms": 37.612,
+      "confirmation_ms": 30.977,
+      "utilization_pct": 51.913,
+      "peak": 2,
+      "control_cpu_ms": 250.416,
+      "control_peak_mib": 136.391,
+      "workers_cpu_ms": 23.624,
+      "workers_peak_sum_mib": 151.328,
+      "tasks": [
+        {
+          "task": "plan",
+          "worker": 1,
+          "started_ms": 12.131,
+          "active_ms": 79.917,
+          "queue_ms": 7.247,
+          "confirmation_ms": 4.448
+        },
+        {
+          "task": "performance",
+          "worker": 0,
+          "started_ms": 101.749,
+          "active_ms": 105.827,
+          "queue_ms": 9.701,
+          "confirmation_ms": 7.105
+        },
+        {
+          "task": "architecture",
+          "worker": 1,
+          "started_ms": 136.719,
+          "active_ms": 90.377,
+          "queue_ms": 44.671,
+          "confirmation_ms": 18.518
+        },
+        {
+          "task": "dependencies",
+          "worker": 0,
+          "started_ms": 238.411,
+          "active_ms": 81.888,
+          "queue_ms": 146.363,
+          "confirmation_ms": 143.662
+        },
+        {
+          "task": "verify",
+          "worker": 1,
+          "started_ms": 329.527,
+          "active_ms": 94.33,
+          "queue_ms": 9.228,
+          "confirmation_ms": 6.242
+        },
+        {
+          "task": "report",
+          "worker": 0,
+          "started_ms": 432.317,
+          "active_ms": 91.125,
+          "queue_ms": 8.46,
+          "confirmation_ms": 5.889
+        }
+      ]
+    },
+    {
+      "pair": 2,
+      "workflow": "feb78afe-de4a-4ccb-8e21-ac4c005942c7",
+      "workers": 1,
+      "elapsed_ms": 569.658,
+      "tasks_per_second": 10.533,
+      "queue_ms": 54.377,
+      "confirmation_ms": 51.5,
+      "utilization_pct": 89.564,
+      "peak": 1,
+      "control_cpu_ms": 231.408,
+      "control_peak_mib": 136.688,
+      "workers_cpu_ms": 19.502,
+      "workers_peak_sum_mib": 75.781,
+      "tasks": [
+        {
+          "task": "plan",
+          "worker": 0,
+          "started_ms": 12.313,
+          "active_ms": 79.032,
+          "queue_ms": 7.974,
+          "confirmation_ms": 5.003
+        },
+        {
+          "task": "dependencies",
+          "worker": 0,
+          "started_ms": 101.107,
+          "active_ms": 81.071,
+          "queue_ms": 9.762,
+          "confirmation_ms": 6.899
+        },
+        {
+          "task": "architecture",
+          "worker": 0,
+          "started_ms": 191.073,
+          "active_ms": 80.589,
+          "queue_ms": 99.728,
+          "confirmation_ms": 96.946
+        },
+        {
+          "task": "performance",
+          "worker": 0,
+          "started_ms": 279.845,
+          "active_ms": 82.175,
+          "queue_ms": 188.5,
+          "confirmation_ms": 185.675
+        },
+        {
+          "task": "verify",
+          "worker": 0,
+          "started_ms": 371.497,
+          "active_ms": 97.783,
+          "queue_ms": 9.477,
+          "confirmation_ms": 6.628
+        },
+        {
+          "task": "report",
+          "worker": 0,
+          "started_ms": 480.1,
+          "active_ms": 89.558,
+          "queue_ms": 10.82,
+          "confirmation_ms": 7.85
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "workflow": "00efc417-d73b-41a7-972a-745c593f6863",
+      "workers": 1,
+      "elapsed_ms": 563.216,
+      "tasks_per_second": 10.653,
+      "queue_ms": 54.592,
+      "confirmation_ms": 51.865,
+      "utilization_pct": 90.122,
+      "peak": 1,
+      "control_cpu_ms": 230.171,
+      "control_peak_mib": 136.938,
+      "workers_cpu_ms": 18.682,
+      "workers_peak_sum_mib": 75.719,
+      "tasks": [
+        {
+          "task": "plan",
+          "worker": 0,
+          "started_ms": 11.014,
+          "active_ms": 78.944,
+          "queue_ms": 6.923,
+          "confirmation_ms": 4.234
+        },
+        {
+          "task": "dependencies",
+          "worker": 0,
+          "started_ms": 100.645,
+          "active_ms": 81.675,
+          "queue_ms": 10.687,
+          "confirmation_ms": 7.576
+        },
+        {
+          "task": "architecture",
+          "worker": 0,
+          "started_ms": 191.032,
+          "active_ms": 82.576,
+          "queue_ms": 101.074,
+          "confirmation_ms": 98.486
+        },
+        {
+          "task": "performance",
+          "worker": 0,
+          "started_ms": 281.605,
+          "active_ms": 82.934,
+          "queue_ms": 191.647,
+          "confirmation_ms": 189.042
+        },
+        {
+          "task": "verify",
+          "worker": 0,
+          "started_ms": 373.016,
+          "active_ms": 92.389,
+          "queue_ms": 8.477,
+          "confirmation_ms": 5.814
+        },
+        {
+          "task": "report",
+          "worker": 0,
+          "started_ms": 474.15,
+          "active_ms": 89.066,
+          "queue_ms": 8.745,
+          "confirmation_ms": 6.036
+        }
+      ]
+    },
+    {
+      "pair": 3,
+      "workflow": "c03ffc05-e942-4442-9e44-bddd6d1ea1b9",
+      "workers": 2,
+      "elapsed_ms": 530.556,
+      "tasks_per_second": 11.309,
+      "queue_ms": 33.832,
+      "confirmation_ms": 29.183,
+      "utilization_pct": 51.133,
+      "peak": 2,
+      "control_cpu_ms": 241.877,
+      "control_peak_mib": 136.938,
+      "workers_cpu_ms": 26.873,
+      "workers_peak_sum_mib": 151.422,
+      "tasks": [
+        {
+          "task": "plan",
+          "worker": 1,
+          "started_ms": 11.991,
+          "active_ms": 79.827,
+          "queue_ms": 7.362,
+          "confirmation_ms": 4.398
+        },
+        {
+          "task": "performance",
+          "worker": 0,
+          "started_ms": 102.541,
+          "active_ms": 88.049,
+          "queue_ms": 10.723,
+          "confirmation_ms": 7.687
+        },
+        {
+          "task": "architecture",
+          "worker": 1,
+          "started_ms": 119.108,
+          "active_ms": 93.578,
+          "queue_ms": 27.29,
+          "confirmation_ms": 19.788
+        },
+        {
+          "task": "dependencies",
+          "worker": 0,
+          "started_ms": 222.021,
+          "active_ms": 85.181,
+          "queue_ms": 130.203,
+          "confirmation_ms": 126.918
+        },
+        {
+          "task": "verify",
+          "worker": 1,
+          "started_ms": 323.498,
+          "active_ms": 97.832,
+          "queue_ms": 16.296,
+          "confirmation_ms": 8.283
+        },
+        {
+          "task": "report",
+          "worker": 0,
+          "started_ms": 432.447,
+          "active_ms": 98.109,
+          "queue_ms": 11.117,
+          "confirmation_ms": 8.025
+        }
+      ]
+    },
+    {
+      "pair": 4,
+      "workflow": "b0d0fdff-8939-4e1c-a4d1-c4c921204736",
+      "workers": 2,
+      "elapsed_ms": 499.624,
+      "tasks_per_second": 12.009,
+      "queue_ms": 30.11,
+      "confirmation_ms": 27.215,
+      "utilization_pct": 52.587,
+      "peak": 2,
+      "control_cpu_ms": 229.308,
+      "control_peak_mib": 136.938,
+      "workers_cpu_ms": 21.712,
+      "workers_peak_sum_mib": 151.281,
+      "tasks": [
+        {
+          "task": "plan",
+          "worker": 0,
+          "started_ms": 12.062,
+          "active_ms": 79.801,
+          "queue_ms": 7.119,
+          "confirmation_ms": 4.348
+        },
+        {
+          "task": "architecture",
+          "worker": 1,
+          "started_ms": 101.881,
+          "active_ms": 85.564,
+          "queue_ms": 10.018,
+          "confirmation_ms": 6.984
+        },
+        {
+          "task": "dependencies",
+          "worker": 0,
+          "started_ms": 113.01,
+          "active_ms": 94.722,
+          "queue_ms": 21.147,
+          "confirmation_ms": 18.258
+        },
+        {
+          "task": "performance",
+          "worker": 1,
+          "started_ms": 216.993,
+          "active_ms": 83.191,
+          "queue_ms": 125.13,
+          "confirmation_ms": 121.707
+        },
+        {
+          "task": "verify",
+          "worker": 0,
+          "started_ms": 308.883,
+          "active_ms": 92.01,
+          "queue_ms": 8.699,
+          "confirmation_ms": 6.027
+        },
+        {
+          "task": "report",
+          "worker": 1,
+          "started_ms": 409.437,
+          "active_ms": 90.187,
+          "queue_ms": 8.544,
+          "confirmation_ms": 5.969
+        }
+      ]
+    },
+    {
+      "pair": 4,
+      "workflow": "ba06ae0a-2294-4f87-9646-2ca9edfbffa5",
+      "workers": 1,
+      "elapsed_ms": 570.648,
+      "tasks_per_second": 10.514,
+      "queue_ms": 55.134,
+      "confirmation_ms": 52.003,
+      "utilization_pct": 89.599,
+      "peak": 1,
+      "control_cpu_ms": 234.155,
+      "control_peak_mib": 136.938,
+      "workers_cpu_ms": 19.381,
+      "workers_peak_sum_mib": 75.812,
+      "tasks": [
+        {
+          "task": "plan",
+          "worker": 0,
+          "started_ms": 12.77,
+          "active_ms": 79.453,
+          "queue_ms": 7.877,
+          "confirmation_ms": 4.504
+        },
+        {
+          "task": "architecture",
+          "worker": 0,
+          "started_ms": 101.755,
+          "active_ms": 82.605,
+          "queue_ms": 9.532,
+          "confirmation_ms": 6.506
+        },
+        {
+          "task": "performance",
+          "worker": 0,
+          "started_ms": 192.798,
+          "active_ms": 83.634,
+          "queue_ms": 100.575,
+          "confirmation_ms": 97.878
+        },
+        {
+          "task": "dependencies",
+          "worker": 0,
+          "started_ms": 285.07,
+          "active_ms": 83.564,
+          "queue_ms": 192.847,
+          "confirmation_ms": 190.151
+        },
+        {
+          "task": "verify",
+          "worker": 0,
+          "started_ms": 377.674,
+          "active_ms": 94.313,
+          "queue_ms": 9.04,
+          "confirmation_ms": 6.238
+        },
+        {
+          "task": "report",
+          "worker": 0,
+          "started_ms": 482.922,
+          "active_ms": 87.726,
+          "queue_ms": 10.935,
+          "confirmation_ms": 6.743
+        }
+      ]
+    },
+    {
+      "pair": 5,
+      "workflow": "a880e902-bc9c-4940-9288-689163018fc4",
+      "workers": 1,
+      "elapsed_ms": 568.861,
+      "tasks_per_second": 10.547,
+      "queue_ms": 54.728,
+      "confirmation_ms": 51.99,
+      "utilization_pct": 89.586,
+      "peak": 1,
+      "control_cpu_ms": 232.963,
+      "control_peak_mib": 136.938,
+      "workers_cpu_ms": 19.424,
+      "workers_peak_sum_mib": 75.641,
+      "tasks": [
+        {
+          "task": "plan",
+          "worker": 0,
+          "started_ms": 12.091,
+          "active_ms": 79.395,
+          "queue_ms": 7.389,
+          "confirmation_ms": 4.405
+        },
+        {
+          "task": "architecture",
+          "worker": 0,
+          "started_ms": 101.593,
+          "active_ms": 81.249,
+          "queue_ms": 10.107,
+          "confirmation_ms": 7.423
+        },
+        {
+          "task": "dependencies",
+          "worker": 0,
+          "started_ms": 191.789,
+          "active_ms": 82.172,
+          "queue_ms": 100.303,
+          "confirmation_ms": 97.55
+        },
+        {
+          "task": "performance",
+          "worker": 0,
+          "started_ms": 281.922,
+          "active_ms": 83.947,
+          "queue_ms": 190.436,
+          "confirmation_ms": 187.802
+        },
+        {
+          "task": "verify",
+          "worker": 0,
+          "started_ms": 374.438,
+          "active_ms": 95.245,
+          "queue_ms": 8.569,
+          "confirmation_ms": 5.935
+        },
+        {
+          "task": "report",
+          "worker": 0,
+          "started_ms": 481.248,
+          "active_ms": 87.613,
+          "queue_ms": 11.565,
+          "confirmation_ms": 8.823
+        }
+      ]
+    },
+    {
+      "pair": 5,
+      "workflow": "536595ea-84c9-4ac2-9b92-1005b0b3ce46",
+      "workers": 2,
+      "elapsed_ms": 511.062,
+      "tasks_per_second": 11.74,
+      "queue_ms": 31.036,
+      "confirmation_ms": 27.995,
+      "utilization_pct": 51.777,
+      "peak": 2,
+      "control_cpu_ms": 234.127,
+      "control_peak_mib": 136.938,
+      "workers_cpu_ms": 22.745,
+      "workers_peak_sum_mib": 151.266,
+      "tasks": [
+        {
+          "task": "plan",
+          "worker": 0,
+          "started_ms": 11.703,
+          "active_ms": 79.813,
+          "queue_ms": 6.819,
+          "confirmation_ms": 4.235
+        },
+        {
+          "task": "dependencies",
+          "worker": 1,
+          "started_ms": 102.775,
+          "active_ms": 83.445,
+          "queue_ms": 11.259,
+          "confirmation_ms": 8.516
+        },
+        {
+          "task": "performance",
+          "worker": 0,
+          "started_ms": 115.424,
+          "active_ms": 90.652,
+          "queue_ms": 23.908,
+          "confirmation_ms": 20.178
+        },
+        {
+          "task": "architecture",
+          "worker": 1,
+          "started_ms": 216.071,
+          "active_ms": 83.176,
+          "queue_ms": 124.555,
+          "confirmation_ms": 121.105
+        },
+        {
+          "task": "verify",
+          "worker": 0,
+          "started_ms": 309.961,
+          "active_ms": 96.657,
+          "queue_ms": 10.714,
+          "confirmation_ms": 7.908
+        },
+        {
+          "task": "report",
+          "worker": 1,
+          "started_ms": 415.581,
+          "active_ms": 95.481,
+          "queue_ms": 8.963,
+          "confirmation_ms": 6.028
+        }
+      ]
+    }
+  ]
+}

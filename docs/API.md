@@ -1,0 +1,153 @@
+# API v1 contract
+
+**Design only.** No routes, OpenAPI server or sockets exist yet. All paths below are relative to `/api/v1`, including private routes and WebSocket upgrades. JSON uses UTF-8, UUID strings, UTC RFC 3339 timestamps and integer counters. A suffix `?` denotes an optional field. Names in braces in paths are UUIDs. Reject malformed IDs, extra fields and oversized input. The [database map](DATABASE.md) identifies record sources.
+
+## Conventions
+
+- **Public** permits registration and login with rate limits and same-origin checks. **User** requires a signed, expiring HttpOnly cookie, an enabled account and matching session epoch. Require CSRF header and trusted Origin for cookie-authenticated mutations. **Owner** adds a database ownership predicate on every resource, nested ID, replay and subscription. Derive owner from the session. Return 404 for missing or foreign private objects.
+- **Operator** requires an explicit account role for fleet and global catalog administration. **Worker** requires a separate service credential on the internal listener, bound to the registered principal, incarnation and pool. Browser credentials never authorize internal requests.
+- Default lists use `limit=25`, range 1–100, and opaque `cursor` bound to the caller, resource, ordering and filters. Return `Page<T> = {items: T[], next_cursor: string|null}` using descending creation time and ID as tie-breaker. Events instead use ascending `seq` and exclusive `after`. Reject invalid cursors with 400. Do not return raw provider, tool or message bodies.
+- Accept `Idempotency-Key` of 1–128 printable characters for commands that require it. Store a canonical body digest with the scoped key. Check a replay before revision checks, after authorization. Same key and digest returns the existing resource and current status with 200, changed digest returns 409. Keys live with the run. No cross-owner reuse of responses. Reads and validation have no side effects.
+- Common failures are 400 malformed JSON or cursor, 401 missing/invalid identity, 403 forbidden role or CSRF failure, 404 hidden or absent resource, 409 state or key conflict, 412 stale `If-Match`, 413 over 256 KiB, 422 invalid schema, graph or budget, 428 missing required revision, 429 capacity or rate limit with `Retry-After`, and 503 unavailable dependency. 500 responses contain no stack trace. Use `X-Correlation-ID` on every response.
+
+```json
+{
+  "error": {
+    "code": "GRAPH_CYCLE",
+    "message": "A dependency cycle prevents execution.",
+    "fields": [{"path": "edges", "reason": "cycle through inventory"}],
+    "retryable": false,
+    "correlation_id": "10000000-0000-4000-8000-000000000001"
+  }
+}
+```
+
+## Sessions
+
+| Method and path | Access and input | Success and behavior |
+| --- | --- | --- |
+| POST `/auth/register` | Public, `{email, password}` | 201 `User`. Validate normalized email and password policy. 409 for unavailable identity. No caller-selected role. |
+| POST `/auth/login` | Public, `{email, password}` | 200 `{user: User, csrf_token, expires_at}` and session cookie. Generic 401 on failure. Each login issues a fresh cookie. |
+| POST `/auth/logout` | User, empty body | 204, increment session epoch and clear cookie. This revokes all devices. An already absent cookie returns 204 without changes. |
+| GET `/auth/me` | User | 200 `{user: User, csrf_token, expires_at}` for the current session. |
+
+`User = {id, email, role}`. Use a 12–128 character password policy with a byte limit before hashing. Never reflect passwords or password hashes. Authentication responses use `Cache-Control: no-store`.
+
+## Agents
+
+`AgentInput = {name, role, capabilities: Capability[], config: object, tool_grants: string[]}`. `Capability = {capability: string, version: positive integer, constraints: object}`. `Agent` adds `id, version, enabled`. Check capability names and role against a known registry, deduplicate versions, validate typed settings and restrict tool grants to a server allowlist. No executable code or arbitrary endpoints.
+
+| Method and path | Access and input | Success and behavior |
+| --- | --- | --- |
+| POST `/agents` | User, `AgentInput` | 201 `Agent` version 1. 409 duplicate owner/name. |
+| GET `/agents` | User, optional `capability` and pagination | 200 `Page<Agent>` of caller's latest definitions, filtered by enabled capability when requested. |
+| GET `/agents/{id}/capabilities` | Owner | 200 `{agent_id, version, capabilities: Capability[]}`. |
+| PATCH `/agents/{id}` | Owner, `If-Match` version, subset of `{config, tool_grants, capabilities, enabled}` | 201 new `Agent` revision and ETag. Lock latest revision, reject stale edits with 412. Existing runs retain pinned IDs subject to revocation. |
+
+## Workflow schemas
+
+`Graph = {nodes: Node[], edges: Edge[]}`. `Node = {key, agent_id, capability, priority, input}`. Keys match `^[a-z][a-z0-9_]{0,63}$`, priority is an integer 0–100 and input matches the registered capability schema. `Edge = {parent, child}` references node keys. Check 1–32 unique nodes, no duplicate edges, self-links, absent endpoints or cycles, authorized pinned agent IDs, supported capabilities and scoped data references. Reject raw filesystem paths and network URLs as snapshot IDs.
+
+`Create = {name, graph, provider_mode, failure_policy?, limits?}`. Name length 1–100. Require explicit `test` or `ollama` in MVP. Default `fail_fast` or explicit `continue_independent`. Optional limits can lower [server ceilings](AGENT_PROTOCOL.md). Resolve defaults before hashing and persist the exact admitted definition. The following one-node example assumes a previously authorized snapshot and inventory agent.
+
+```json
+{
+  "name": "Inventory a pinned fixture",
+  "provider_mode": "test",
+  "failure_policy": "fail_fast",
+  "limits": {"timeout_seconds": 300, "token_budget": 4096},
+  "graph": {
+    "nodes": [{
+      "key": "inventory",
+      "agent_id": "00000000-0000-4000-8000-000000000040",
+      "capability": "repository.inventory",
+      "priority": 50,
+      "input": {"snapshot_id": "fixture-v1", "paths": ["src/"]}
+    }],
+    "edges": []
+  }
+}
+```
+
+`Run = {id, name, state, revision, provider_mode, created_at, queued_at, started_at, finished_at, deadline, error_code}`. Unset times and error are null. Return an ETag based on revision. `Status` extends Run with `{counts_by_state, tokens_used, tokens_reserved, event_seq}`. `TaskView = {id, node_key, state, attempts, error_code, result?}`.
+
+| Method and path | Access and input | Success and behavior |
+| --- | --- | --- |
+| POST `/workflows/validate` | User, `Create` | 200 `{valid: true, ordered_keys, effective_limits}` or 422 with field errors. Resolve visibility as for creation. No durable run. |
+| POST `/workflows` | User, `Create` and required `Idempotency-Key` | 201 `Run` in CREATED and Location. Store graph and create key atomically. Replay uses owner and key. |
+| POST `/workflows/{id}/start` | Owner, empty body, required `Idempotency-Key` and `If-Match` revision | 202 `Status` in QUEUED. Revalidate frozen graph and grants inside admission. Only CREATED can start. Replay uses workflow and key. A different key after admission returns 409. |
+| GET `/workflows/{id}` | Owner | 200 `Status`. Counts and event watermark reflect a consistent read. |
+| POST `/workflows/{id}/cancel` | Owner, empty body | 202 `Status` in CANCELLING. Retry while cancelling returns 202, CANCELLED returns 200, other terminal states return 409. No duplicate signals. |
+| GET `/workflows/{id}/results` | Owner | 200 `{state, provider_mode, complete, report, tasks: TaskView[]}` when terminal. Failed/cancelled runs expose scoped partial results with `complete=false` and null report. 409 before settlement. |
+| GET `/workflows` | User, pagination and optional `state` | 200 `Page<Run>`. Execution history includes all owned runs, one per ID. |
+| GET `/workflows/{id}/events` | Owner, `after` nonnegative sequence default 0, `limit` and optional topic | 200 `{items: Event[], next_after, high_watermark}`. 410 for a cursor outside retained history of an accessible run. |
+
+Example response to the first accepted start, with an illustrative server clock.
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000010",
+  "name": "Inventory a pinned fixture",
+  "state": "QUEUED",
+  "revision": 2,
+  "provider_mode": "test",
+  "created_at": "2026-12-30T08:59:00Z",
+  "queued_at": "2026-12-30T09:00:00Z",
+  "started_at": null,
+  "finished_at": null,
+  "deadline": "2026-12-30T09:05:00Z",
+  "error_code": null,
+  "counts_by_state": {"PENDING": 1},
+  "tokens_used": 0,
+  "tokens_reserved": 0,
+  "event_seq": 2
+}
+```
+
+## Worker control
+
+`WorkerView = {id, pool, state, capacity, busy, last_seen_at}`. Never return service credentials. Heartbeat times come from the server. Enforce the [lease rules](WORKFLOW_LIFECYCLE.md) for every attempt operation.
+
+| Method and path | Access and input | Success and behavior |
+| --- | --- | --- |
+| POST `/internal/workers` | Worker, `{incarnation: UUID, pool, capacity: int}` | 201 `WorkerView`. Match provisioned pool and positive capacity ceiling. Same principal/incarnation and settings returns 200, changed settings 409. |
+| POST `/internal/workers/{id}/heartbeat` | Bound worker, `{seq, active_attempt_ids, draining: boolean}` | 200 `{state, renewed: [{attempt_id, lease_until}], revoked: UUID[]}`. Only increasing sequence renews live owned leases. Repeated sequence cannot extend time. |
+| GET `/workers/{id}` | Operator | 200 `WorkerView` derived from the incarnation and active attempts. |
+| POST `/internal/workers/{id}/claims` | Bound worker, `{task_id, generation}` | 201 `{attempt_id, workflow_id, deadline, lease_until, input, context_revision, grants}`. Same live claimant replay 200. Stale or busy 409 with distinct reason. Check generation and capacity transactionally. |
+| POST `/internal/attempts/{id}/messages` | Assigned worker, [envelope](AGENT_PROTOCOL.md) | 201 `{message_id, disposition}`. Deduplicate by message ID, return 200 on identical replay. Stage result-related writes until outcome. |
+| POST `/internal/attempts/{id}/inference` | Assigned worker, `{call_id, try_no, requirements, input_digest, token_bound, cache_status}` | 201 `{request_id, model_id, reserved_tokens, deadline}` after policy checks, or 422 for budget denial. Reuse identical call/try receipt. Never issue a second provider call for an ambiguous receipt. |
+| POST `/internal/inference/{id}/settle` | Assigned worker, `{status, input_tokens?, output_tokens?, usage_source, error_code?}` | 200 `{request_id, status, charged_tokens}`. Record exact or conservative usage once. Conflict on incompatible replay. |
+| POST `/internal/attempts/{id}/outcome` | Assigned worker, `{generation, result_message_id}` or `{generation, failure_message_id}` | 200 `{attempt_id, state, task_state, event_seq}` after committed disposition. Match the staged message, validate fence and canonical digest. Identical replay returns receipt. Stale fence 409. |
+
+A 409 on a transiently full worker is not permission to discard work. Leave it pending. Acknowledge only a durable outcome or a confirmed obsolete delivery. Expired reservations are reconciled by the server.
+
+## Models and observability
+
+`ModelInput = {provider, name, revision, adapter_ref, capabilities, context_tokens, max_output_tokens, priority, policy}`. Validate against approved adapters, positive limits, known capability schema and local data policy. `ModelView` exposes only `id, provider, name, revision, capabilities, context_tokens, max_output_tokens, health, checked_at`. For interval queries accept UTC `from` inclusive and `to` exclusive, default the last hour, maximum 24 hours, with `from < to`. Empty intervals have zero counts and null undefined ratios or percentiles.
+
+| Method and path | Access and input | Success and behavior |
+| --- | --- | --- |
+| POST `/models` | Operator, `ModelInput` | 201 `ModelView`, 409 on duplicate provider/name/revision. Reject arbitrary URLs or credentials. |
+| GET `/models` | User, pagination and optional `capability` | 200 `Page<ModelView>` of enabled policy-visible versions. |
+| GET `/models/{id}/capabilities` | User, visible model | 200 `ModelView`, 404 when hidden. |
+| GET `/models/{id}/stats` | User, visible model and interval | 200 `{calls, failures, cache_hits, tokens, p95_ms}` scoped by workflow owner through attempts. Group by adapter kind. |
+| GET `/metrics/queues` | Operator | 200 `{as_of, ready, oldest_ready_ms, unpublished, pending, group_lag}`. Flag unavailable Redis fields as null. |
+| GET `/metrics/workers` | Operator | 200 `{as_of, online, suspect, draining, busy_slots, total_slots}`. |
+| GET `/metrics/inference` | Operator, interval | 200 `{from, to, series: [{adapter_kind, model_id, calls, failures, tokens, p95_ms, cache_hits}]}`. No raw requests. |
+
+## WebSocket subscriptions
+
+Upgrade `GET /api/v1/ws` with an authenticated same-origin session. Validate Origin and session before 101, check role and ownership per subscription and delivery, and close on revocation. No tokens in query strings. Only subscribe, unsubscribe and progress frames are accepted. Mutations remain REST commands.
+
+```json
+{
+  "op": "subscribe",
+  "workflow_id": "00000000-0000-4000-8000-000000000010",
+  "topics": ["workflow", "agent", "inference"],
+  "after": 2
+}
+```
+
+`Event = {workflow_id, seq, topic, kind, created_at, correlation_id, data}`. Derive topic from event kind. Send workflow state changes, agent message metadata and inference activity for the specified owner. Use increasing workflow sequence, deduplicate by `(workflow_id,seq)` and resume from the last processed cursor via REST or subscription. A filtered topic may skip numbers. Read committed history up to a watermark then tail higher sequences, rechecking the durable log across reconnects.
+
+The operator-only `worker` topic uses `{op:"subscribe",topics:["worker"]}` without a workflow ID. Send current `WorkerView` snapshots and live changes with `as_of`. Refresh snapshots on reconnect. Bound each outbound buffer to 100 events, disconnect slow clients with 1013 and reject policy violations with 1008. Do not promise lossless socket delivery.

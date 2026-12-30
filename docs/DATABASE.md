@@ -1,0 +1,173 @@
+# PostgreSQL data model
+
+Proposed logical schema for PostgreSQL 17. No database, DDL or migration has been created. PostgreSQL owns durable state. Redis may lose every entry without losing the accepted workflow, its budget or its results. The cost is reconciliation and possible duplicate delivery.
+
+## Relationships
+
+```mermaid
+erDiagram
+    users ||--o{ workflows : owns
+    users ||--o{ agent_definitions : registers
+    users ||--o{ model_definitions : configures
+    agent_definitions ||--o{ agent_capabilities : advertises
+    agent_definitions ||--o{ workflow_tasks : assigned
+    workflows ||--o{ workflow_tasks : contains
+    workflow_tasks ||--o{ task_dependencies : prerequisite
+    workflow_tasks ||--o{ task_dependencies : dependent
+    workflow_tasks ||--o{ execution_attempts : tries
+    workers ||--o{ execution_attempts : runs
+    workflows ||--o{ agent_messages : scopes
+    workflow_tasks o|--o{ agent_messages : concerns
+    agent_definitions ||--o{ agent_messages : sends
+    agent_definitions ||--o{ agent_messages : receives
+    agent_messages o|--o{ agent_messages : causes
+    execution_attempts ||--o{ inference_requests : issues
+    execution_attempts o|--o{ agent_messages : stages
+    model_definitions o|--o{ inference_requests : serves
+    workflows ||--o{ workflow_checkpoints : snapshots
+    workflows ||--o{ execution_events : orders
+    workflow_tasks o|--o{ execution_events : describes
+    execution_attempts o|--o{ execution_events : records
+    workflow_tasks ||--o{ dispatch_outbox : schedules
+```
+
+## Conventions and retention
+
+`id` denotes a UUID primary key unless a composite PK is specified. All references below are foreign keys. `time` below means `timestamptz` in UTC, `int` means integer, `bigint` holds monotonic counters, `?` denotes nullable and `jsonb` stores a size-limited versioned object. Every record has a creation timestamp `created_at time`. Status fields are checked text using the [lifecycle](WORKFLOW_LIFECYCLE.md) or the stated enum. Unique constraints also supply indexes.
+
+These are initial local retention defaults, subject to privacy review before hosting. **Run retention** means the lifetime of the active workflow plus 30 days from termination, or earlier authorized deletion after safe settlement. Expire abandoned CREATED drafts after 30 days. Purge related data as one dependency-aware operation, including cached material. Restrict deletion of referenced catalog versions and workers until history expires. Never retain raw credentials, repository archives or provider prompts in diagnostic rows.
+
+## Catalog and ownership
+
+### users
+
+- **Purpose and keys** — Account, operator privilege and session revocation root. PK `id`. No foreign keys.
+- **Columns** — `email_normalized text`, `password_hash text`, `role text` (owner or operator), `session_epoch bigint`, `disabled_at time?`.
+- **Constraints and access** — Unique `email_normalized` for sign-in. Index `disabled_at` for cleanup. Registration always creates an owner.
+- **Retention** — Account lifetime. Disable and revoke sessions immediately on closure, then erase identifiers and credentials when ownership records are safely purged.
+
+### agent_definitions
+
+- **Purpose and keys** — Immutable configuration revision. PK `id`, FK `owner_id → users`.
+- **Columns** — `name text`, `version int`, `role text`, `enabled boolean`, `config jsonb`, `tool_grants jsonb`, `config_digest text`.
+- **Constraints and access** — Unique `(owner_id,name,version)` and `(owner_id,id)`. Index `(owner_id,enabled,name)`. Updates create a new version, leaving existing task pins intact. Revocation can disable a pinned definition.
+- **Retention** — Retain while enabled or referenced by a run or message, then purge retired revisions.
+
+### agent_capabilities
+
+- **Purpose and keys** — Indexed capability membership. PK `(agent_id,capability,version)`, FK `agent_id → agent_definitions`.
+- **Columns** — `capability text`, `version int`, `constraints jsonb`.
+- **Constraints and access** — PK excludes duplicates. Reverse index `(capability,version,agent_id)` supports intersection and owner filtering through the parent.
+- **Retention** — Delete with the corresponding definition.
+
+### model_definitions
+
+- **Purpose and keys** — Operator-managed, shared model catalog. PK `id`, FK `registered_by → users`. Only an operator can add a version.
+- **Columns** — `provider text`, `name text`, `revision text`, `adapter_ref text`, `capabilities jsonb`, `context_tokens int`, `max_output_tokens int`, `priority int`, `enabled boolean`, `health text`, `checked_at time?`, `policy jsonb`.
+- **Constraints and access** — Unique `(provider,name,revision)`. Require positive token limits and an allowlisted adapter reference. Index `(enabled,provider,priority)`. Health is a staleable observation.
+- **Retention** — Keep revisions through their last referenced inference record. Reassign catalog administration before deleting an operator.
+
+## Graph and execution
+
+### workflows
+
+- **Purpose and keys** — Ownership, admission, policy, context and terminal outcome. PK `id`, FK `owner_id → users`.
+- **Columns** — `name text`, `state text`, `revision bigint`, `definition jsonb`, `failure_policy text`, `provider_mode text`, `limits jsonb`, `generated_count int`, `tokens_reserved bigint`, `tokens_used bigint`, `context jsonb`, `context_revision bigint`, `event_seq bigint`, `result jsonb?`, `error_code text?`. Store `queued_at`, `started_at`, `deadline`, `cancel_requested_at` and `finished_at` as nullable times. Store `create_key`, `create_digest` and nullable `start_key`, `start_digest` as text.
+- **Constraints and access** — Unique `(owner_id,create_key)`, `(owner_id,id)`. Start key scoped to the run. Require nonnegative counters within policy. Index `(owner_id,created_at DESC,id DESC)` for history and `(state,deadline)` for recovery.
+- **Retention** — Run retention. Store snapshot identity and bounded derived artifacts, never arbitrary checkout contents.
+
+### workflow_tasks
+
+- **Purpose and keys** — Logical node and single accepted output. PK `id`, FKs `(owner_id,workflow_id) → workflows(owner_id,id)` and `(owner_id,agent_id) → agent_definitions(owner_id,id)`. Optional `(id,winner_id) → execution_attempts(task_id,id)` added after both tables exist.
+- **Columns** — `node_key text`, `capability text`, `input jsonb`, `state text`, `priority int`, `generation int`, `depth int`, `iterations int`, `max_attempts int`, `ready_at time?`, `retry_at time?`, `result jsonb?`, `result_digest text?`, `error_code text?`, `revision bigint`.
+- **Constraints and access** — Unique `(workflow_id,node_key)` and `(workflow_id,id)`. Only SUCCEEDED has a winner and result. Index `(workflow_id,state)`, partial READY index `(priority DESC,ready_at,id)` and partial RETRY_WAIT index `(retry_at)`.
+- **Retention** — Run retention. Clear the nullable winner reference within the purge transaction using suitable deferred constraints or delete the whole run with coordinated cascading keys.
+
+### task_dependencies
+
+- **Purpose and keys** — Directed prerequisite edges. PK `(workflow_id,parent_id,child_id)`. Both `(workflow_id,parent_id)` and `(workflow_id,child_id)` reference `workflow_tasks(workflow_id,id)`.
+- **Columns** — Three UUIDs. Every edge requires a successful parent.
+- **Constraints and access** — PK prevents duplicate edges and supports outward traversal. Check unequal endpoints. Reverse index `(workflow_id,child_id,parent_id)` for joins. Validate cycles under the workflow lock.
+- **Retention** — Run retention, removed with the graph.
+
+### workers
+
+- **Purpose and keys** — Authenticated process incarnation, health and bounded capacity. PK `id`. No foreign keys. The service principal is provisioned outside this schema.
+- **Columns** — `principal text`, `incarnation uuid`, `pool text`, `capacity int`, `busy int`, `state text` (online, suspect, draining, offline), `last_seen_at time`, `heartbeat_seq bigint`.
+- **Constraints and access** — Unique `(principal,incarnation)`. Check `0 ≤ busy ≤ capacity`. Index `(pool,state,last_seen_at)`. Compare busy slots against live attempts during recovery.
+- **Retention** — Keep offline metadata for at least seven days and through the last linked attempt.
+
+### execution_attempts
+
+- **Purpose and keys** — One physical try and its lease. PK `id`, FKs `task_id → workflow_tasks` and `worker_id → workers`. A P3 local runner uses a local worker identity.
+- **Columns** — `ordinal int`, `generation int`, `state text`, `started_at time`, `lease_until time`, `deadline time`, `finished_at time?`, `error_code text?`, `outcome_digest text?`.
+- **Constraints and access** — Unique `(task_id,id)`, `(task_id,ordinal)` and `(task_id,generation)`. Partial unique indexes on `task_id` for RUNNING and separately SUCCEEDED. Index live `(lease_until)` and `(worker_id,state)`.
+- **Retention** — Run retention, including every failed or lost try.
+
+## Communication and audit
+
+### agent_messages
+
+- **Purpose and keys** — Immutable [protocol](AGENT_PROTOCOL.md) receipt. PK `message_id uuid`. FKs `workflow_id → workflows`, optional `(workflow_id,task_id) → workflow_tasks`, `sender_agent_id` and `recipient_agent_id → agent_definitions`, optional `(workflow_id,causation_id) → agent_messages(workflow_id,message_id)`.
+- **Columns** — `message_type text`, `protocol_version text`, `correlation_id uuid`, `payload jsonb`, `digest text`, `deadline time`, `received_at time` and optional `attempt_id uuid` referencing the sending execution attempt. Here `created_at` is the envelope timestamp. A staged message remains private to its attempt until a committed outcome event references it. Derive disposition from that event and attempt state.
+- **Constraints and access** — Unique `(workflow_id,message_id)` and global PK. Validate both agents' ownership and causal chain in the same transaction. Index `(workflow_id,correlation_id,received_at)`.
+- **Retention** — Run retention. Minimize payloads to structured values and scoped references.
+
+### inference_requests
+
+- **Purpose and keys** — One routing rejection, cache reuse or provider invocation per row. PK `id`, FK `attempt_id → execution_attempts`, optional `model_id → model_definitions` for pre-selection rejection. Group alternatives by `call_id uuid`.
+- **Columns** — `try_no int`, `adapter_kind text`, `status text`, `cache_status text`, `input_digest text`, `request_digest text`, `reserved_tokens int`, `input_tokens int?`, `output_tokens int?`, `usage_source text`, `started_at time`, `finished_at time?`, `error_code text?`, `cost_estimate numeric(16,6)?`.
+- **Constraints and access** — Unique `(attempt_id,call_id,try_no)` prevents double reservation. Index `(model_id,started_at)` and open `(status,started_at)`. Derive owner through attempt → task → workflow.
+- **Retention** — Run retention. Keep only sanitized aggregates thereafter.
+
+### workflow_checkpoints
+
+- **Purpose and keys** — Recovery summary at start, graph changes and terminal boundaries. PK `(workflow_id,revision)`, FK `workflow_id → workflows`.
+- **Columns** — `revision bigint`, `event_seq bigint`, `context_revision bigint`, `graph_digest text`, `snapshot jsonb` with node generations, remaining counters and pending timers.
+- **Constraints and access** — PK orders revisions for latest lookup. Unique `(workflow_id,event_seq)`. Capture a consistent committed revision with a corresponding event.
+- **Retention** — During a run retain the latest two consistent snapshots. Keep the final one through run retention.
+
+### execution_events
+
+- **Purpose and keys** — Durable ordered workflow, agent and inference feed. PK `(workflow_id,seq)`, FK `workflow_id → workflows`, optional `(workflow_id,task_id) → workflow_tasks` and `(task_id,attempt_id) → execution_attempts`.
+- **Columns** — `seq bigint`, `kind text`, `correlation_id uuid`, `trace_id text?`, `data jsonb` containing allowlisted state changes, durations and reason codes.
+- **Constraints and access** — Increment `workflows.event_seq` under lock for each event. Require a task with any attempt ID. PK supports replay. Index `(workflow_id,kind,seq)` for filtered topics.
+- **Retention** — Run retention. Worker fleet status is a separate live projection from workers.
+
+### dispatch_outbox
+
+- **Purpose and keys** — Recoverable publishing intent. PK `(task_id,generation)`, FK `task_id → workflow_tasks`.
+- **Columns** — `generation int`, `pool text`, `correlation_id uuid`, `trace_id text?`, `available_at time`, `relay_lease_until time?`, `relay_token uuid?`, `published_at time?`, `stream_id text?`, `publish_count int`, `closed_at time?`.
+- **Constraints and access** — PK is the dispatch key across all publications. Index open rows by `(pool,available_at)` and `published_at` for reconciliation. Only the matching relay token can mark publication.
+- **Retention** — Keep open intents until claimed or invalidated. Prune closed rows after seven days or earlier run purge. Task generation and state still fence old deliveries.
+
+## Consistency and recovery
+
+### Claims and results
+
+Under a short transaction, lock workflow, task, existing attempt if any and worker in that order. Check ownership of the service incarnation, live capacity, RUNNING workflow, READY task, exact generation and deadlines. Increment busy slots conditionally, insert the attempt, set task RUNNING, close the intent and append the event. Roll back the entire claim on contention. Return an existing claim receipt only to the same authorized claimant for an identical request. A worker must deduplicate inflight attempt IDs locally. Confirmed stale deliveries can be acknowledged without running them.
+
+On completion verify the same live attempt and generation, settle any reservations, persist task output and context, decrement the slot, append events and resolve affected dependencies transactionally. A unique successful attempt and one winner reference protect concurrent submissions. Keep network calls outside locks. The [lifecycle](WORKFLOW_LIFECYCLE.md) defines deadline and cancellation precedence.
+
+### Why an outbox
+
+Publishing before commit exposes work that may roll back. Publishing after commit without a durable intent can strand READY tasks during a crash. Polling tasks directly is an alternative for local execution. For distributed delivery choose a [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) so the relay can retry independently, at the cost of a polling loop and possible duplicates.
+
+1. Commit READY, the new generation, an event and one outbox row together. The unique pair, independent of Redis stream ID, identifies the work.
+2. Reserve a bounded batch of due rows using [FOR UPDATE SKIP LOCKED](https://www.postgresql.org/docs/17/sql-select.html) and short relay leases. Commit reservations first. Use this queue technique only for work selection. Order eligible rows by task priority, ready time and ID.
+3. Outside the transaction, `XADD` references and trace context. On success conditionally mark published. On failure let the reservation expire and retry with bounded backoff. A crash after publication can produce two stream IDs for the same dispatch key.
+4. Workers use `XREADGROUP` and the guarded claim. `XACK` only after a durable outcome or confirmed superseded delivery. An unknown commit response requires re-reading the receipt. Never infer execution authority from a delivery or idle time.
+5. On restart or Redis loss, inspect current READY rows against open intents. Recreate missing intents and reoffer overdue published generations with no confirmed claim, subject to backpressure. Recreate lost groups before resuming. Use `XAUTOCLAIM` for idle deliveries and the independent lease sweep for expired attempts. Never steal a valid lease.
+6. Recover current state from PostgreSQL and compare the latest checkpoint to subsequent events. Recompute readiness and timers without rolling back completed rows. Reconcile reserved tokens and worker slots before launching more work. During database outage pause claims, effects and acknowledgements. Resume via the same checks.
+
+## API projection map
+
+| API family | Primary records and derived fields |
+| --- | --- |
+| Sessions | `users` plus a short-lived signed cookie containing ID and session epoch. Logout increments the epoch for all sessions. |
+| Agent catalog | `agent_definitions` joined to `agent_capabilities`, filtered by authenticated owner. |
+| Workflow commands, validation and history | `workflows`, `workflow_tasks` and `task_dependencies`. Validation is read-only. Start locks the persisted revision. |
+| Results and events | Workflow result, winning task results and ordered `execution_events`. Redact message payloads from live views. |
+| Internal claims and heartbeats | `workers`, `execution_attempts` and task generation, with registered principal and lease checks. |
+| Models and statistics | `model_definitions` and scoped `inference_requests`. Separate cache hits and fixtures from live calls. |
+| Operational views | Worker slots, READY tasks, open `dispatch_outbox` rows, Redis group counters and inference durations. Expose unavailable samples as unknown. |

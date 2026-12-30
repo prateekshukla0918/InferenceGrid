@@ -4,6 +4,8 @@ Proposed behavior. Phase 0 produces the design only. The MVP is a private, singl
 
 Only the MVP column gates delivery. Advanced features require evidence of need and a separate implementation decision after the baseline. Future extensions require new scope and are unscheduled.
 
+The Phase 2 acceptance checks use the [local interaction profile](AGENT_PROTOCOL.md) on a test-mode draft. The collaboration tests exercise registry selection, a bounded planner, evidence review, PostgreSQL receipts and conflicts between distinct writers. The [delivery record](../PROGRESS.md) distinguishes these results from the eventual execution platform.
+
 ## Functional requirements
 
 | ID | Phase | MVP acceptance check | Advanced feature | Future extension |

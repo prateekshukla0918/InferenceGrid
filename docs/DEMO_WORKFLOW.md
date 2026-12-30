@@ -1,6 +1,41 @@
 # Autonomous Repository Intelligence
 
-**Planned demonstration.** No agent, model, repository analysis or recovery scenario has run. The goal is a reviewable report about an authorized source snapshot, with every published finding traceable to a location in that snapshot.
+## Working Phase 2 review
+
+Run from the repository root with Python 3.12, uv and native PostgreSQL 17. The [initial setup](../README.md) creates the private cluster and test settings. This is the small, single-process path for the 8 GB Apple M3. It needs no API server, Redis, container VM, GPU or model service.
+
+```sh
+export PATH="$(brew --prefix postgresql@17)/bin:$PATH"
+uv sync --locked
+sh scripts/postgres.sh status || sh scripts/postgres.sh start
+IG_ENV=test uv run --locked alembic upgrade head
+IG_ENV=test uv run --locked python -m inferencegrid.agents.demo
+```
+
+The command uses the development or test profile and refuses production. Every run creates a synthetic account with an undisclosed random password, four reserved definitions, one test-mode draft and its history. These records remain in PostgreSQL. A fresh database session reads the committed data before the command prints JSON. UUIDs and times vary. The fixture observations and decision rules are deterministic.
+
+1. The planner receives a review request containing the hypothesis “The service runs in two regions.” The registry resolves the three requested roles using the approved membership and tool requirements.
+2. The analyst uses `fixture.read` on `packages/inferencegrid/agents/fixture`. Exact matches in two small files produce observations. Comments and URLs have no operational meaning. The supplied hypothesis travels as an unverified finding.
+3. The verifier loads the analysis by interaction UUID and independently opens the pinned files. It checks workflow and snapshot identity, file SHA-256, relative filename, one-based line span, excerpt SHA-256, exact observation and the meaning of the declaration. A mismatched reference or claim is rejected. An absent reference is insufficient. A declaration cannot establish a running deployment.
+4. Synthesis matches finding UUIDs to verdicts and retains every unresolved finding separately. The coordinator validates the report and commits the exchange. It uses fixed calls in one process, with no graph traversal or language model.
+
+The command sends JSON logs to standard error and the report to standard output. With the default INFO level, redirect them separately using `IG_ENV=test uv run --locked python -m inferencegrid.agents.demo > .local/phase2-demo.json 2> .local/phase2-interactions.jsonl` after local setup. Four selection records, 17 delivery records and four interaction summaries share a correlation UUID. The bus checks the submitted verdicts against the pinned source again before accepting them.
+
+### Observed local result
+
+Workflow `a2075aad-aeb3-4b92-b294-eef876a39a56` remained `CREATED`. The mode was `deterministic-rules`. Its pinned snapshot was `4b645316218883b84525ca9adb0bb182a7e457bca0ce654cdcf0c03d78f0cc0e`.
+
+| Claim | Evidence | Decision |
+| --- | --- | --- |
+| Declared component is ledger-reader. | `service.ini:2` contains `component = ledger-reader` | Verified |
+| Declared PostgreSQL version is 17. | `dependencies.txt:1` contains `postgresql==17` | Verified |
+| The service runs in two regions. | No source reference | Insufficient, retained under `unresolved` |
+
+A second process retrieved the same report, 17 receipts at sequences 2–18 and context revisions 1 (planner), 2 (analysis), 3 (verifier) and 4 (synthesis). Sequence 1 records draft creation. The exchange has one discovery, three delegations, three acceptances, four context updates, four results and one verification request and response. To repeat the restart check with a fresh owner, run `IG_ENV=test uv run --locked pytest -q tests/integration/test_collaboration.py -k persisted_demo`. Authenticated owners can inspect their own workflows with the [history and context API](API.md). The command creates no browser session.
+
+## Planned full demonstration
+
+The sections below describe a future review of an authorized repository snapshot, parallel analysis and recovery. Those execution paths are outside the Phase 2 example.
 
 ## Input and graph
 

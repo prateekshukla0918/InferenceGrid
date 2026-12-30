@@ -1,6 +1,26 @@
 # System architecture
 
-**Phase 1 status.** The FastAPI control plane implements accounts, signed sessions, owner-scoped draft storage, correlated request logs and health checks. PostgreSQL holds three application tables. The execution diagrams below remain proposed. Eventually one workflow represents one execution. Rerunning a definition creates a new workflow ID. The first target is a single Mac running independent processes.
+## Implemented through Phase 2
+
+FastAPI handles accounts, signed sessions, owner-scoped drafts, agent configuration, discovery and read-only collaboration history. Six application tables preserve the registry, original drafts, receipts and events. The collaboration host runs in-process on a pinned test-mode draft, with no change to workflow lifecycle state.
+
+1. A trusted host provisions allowed revisions and binds a snapshot digest, planner, membership and budgets to the draft. A registry definition stores data. A short-lived typed `Agent` object supplies reviewed behavior for each role. No Python entry point comes from a user.
+2. The planner selects a prefix of the analysis, verification and reporting template from the requested goal. `Delegator` resolves recipients by capability. A successful plan is the causal parent of each proposal. Only the planner can delegate.
+3. `Transport.submit` takes the actor separately from the envelope. `LocalBus` validates routing, budgets, receipts and context. The host delivers the accepted task through `Agent.receive` with an assigned read interface and validates the returned output. A future worker adapter can use the same input and output types after authenticating its assignments.
+4. The analyst and verifier independently read the two approved files. The synthesizer joins the exact finding IDs to the review. The host checks the proposed report against the permitted context entries. The [demo](DEMO_WORKFLOW.md) fixes the order of these calls. It never traverses draft edges.
+5. The owner can page message metadata or read typed context. Logs include selection outcome, workflow, agent, correlation, message when assigned, depth, context revision, duration and bounded failure reason. A log describes an operation inside a transaction. The database is authoritative for commit status.
+
+Nanda Town inspired the idea of specialized participants finding one another by capability. InferenceGrid defines its own protocol, selection algorithm and coordination code. No Nanda Town integration, interoperability or orchestration framework is involved.
+
+### How discovery selects an agent
+
+The registry queries the owner's current, enabled revisions, restricts selection to pinned members for delegation and applies an indexed existence test per required capability. It streams batches of 64. The ranker rejects unavailable definitions, differing scope, missing mandatory capabilities and missing tool grants. Among eligible definitions it maximizes optional matches, then integer priority, then chooses the lowest UUID. The result identifies the required and matched optional capabilities, grants requested, scope, priority and version. Before delivery both participants are rechecked under shared locks. A miss ends the request.
+
+For `n` returned candidates, up to `c` capabilities per candidate and `q` requested skills and tools, the application pass takes expected `O(n × (c + q))` time using sets. It retains the best match and a bounded batch of definitions. SQL cost depends on index selectivity and the query plan. UUID order is reproducible for a given catalog but can favor a single winner indefinitely. SQL aggregation with a top-one query could reduce data transfer at higher volume. Fair rotation would need shared state and different reproducibility guarantees. Availability is configured, with no live worker health signal.
+
+## Target execution architecture
+
+The following diagrams describe later phases. Eventually one workflow represents one execution. Rerunning a definition creates a new workflow ID. The first target is a single Mac running independent processes.
 
 ## System boundary
 
@@ -81,7 +101,7 @@ sequenceDiagram
 4. Process an authorized expansion with the planner result in one transaction before releasing children. Permit only approved templates, new nodes, edges into new nodes or still-PENDING joins and references within the same run. Revalidate the complete graph and counters under the workflow lock. Never change a READY or running node's prerequisites. Reject the whole patch on conflict.
 5. On every outcome evaluate deadlines, skips, retry eligibility and terminal reduction. Poll incomplete runs as a backstop if a notification disappears. Do not finalize while accepted expansion work is outstanding.
 
-## Agent communication
+## Planned worker-mediated agent communication
 
 ```mermaid
 sequenceDiagram

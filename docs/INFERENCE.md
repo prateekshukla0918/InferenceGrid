@@ -1,6 +1,14 @@
 # Inference strategy
 
-Proposed P5 baseline. First prove capability matching, bounded resource use and truthful provenance. No provider has run in Phase 0. No cloud subscription, paid key or GPU is a prerequisite.
+## Phase 2 boundary
+
+`inferencegrid.inference.provider` defines a provider with advertised capabilities and an async `generate` method. `infer` checks capability support, applies the request timeout (up to 30 seconds), validates the response and reports `UNSUPPORTED_CAPABILITY`, `PROVIDER_TIMEOUT` or `PROVIDER_FAILURE` without including the input or adapter exception. The only adapter echoes up to 4,096 characters for `fixture.echo` and labels its response `deterministic-test`.
+
+The four-agent example uses deterministic file rules directly. It makes zero model calls and its report says `deterministic-rules`. The test adapter and the example require no paid key, model download or GPU.
+
+## Proposed Phase 5 baseline
+
+The remaining sections describe future provider integration, routing and measurement.
 
 ## Modes and adapter contract
 

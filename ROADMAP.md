@@ -1,6 +1,6 @@
 # Development roadmap
 
-Phase 0 is complete. Phase 1 has a working local backend. See [verification and delivery status](PROGRESS.md) for publication and CI results. Phases 2–9 are planned. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
+Phases 0–2 cover the architecture, authenticated backend and local collaboration engine. See [verification and delivery status](PROGRESS.md) for the published milestones and CI results. Phases 3–9 remain planned. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
 
 ## Phase 0 · Architecture and project initialization
 
@@ -27,7 +27,7 @@ Phase 0 is complete. Phase 1 has a working local backend. See [verification and 
 - **Tasks** — Add versioned agent catalog, capability matching, approved planning templates, strict envelopes, message receipts, scope checks and context revision control. Keep the engine independent of execution transport.
 - **Tests** — Deterministic matches, unauthorized recipients, replay conflicts, causal loops, stale patches, disjoint writes and invalid message payloads.
 - **Acceptance** — An authorized planner produces a typed, finite delegation plan. Conflicting updates cannot silently replace data.
-- **Exit** — Demonstrate the protocol with fixtures and persisted messages without requiring an LLM.
+- **Exit** — Run the [four-agent review](docs/DEMO_WORKFLOW.md), recover 17 persisted messages and four context revisions from a fresh process, verify supported claims and leave unsupported ones unresolved. Stop after publication and hosted verification. Phase 3 requires separate authorization.
 
 ## Phase 3 · DAG orchestration
 

@@ -1,3 +1,3 @@
 # Protocols
 
-Keep versioned agent envelopes, task dispatch contracts, evidence references and error types here. Define strict validation and backward compatibility tests before adding fields used across processes.
+`agents.py` implements the [local v1 profile](../../../docs/AGENT_PROTOCOL.md), including envelope types, evidence references, result validation and canonical serialization. Dispatch contracts and remote authentication remain planned.

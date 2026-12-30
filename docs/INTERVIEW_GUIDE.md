@@ -1,5 +1,31 @@
 # Interview guide
 
+## Phase 2 implementation questions
+
+**How is an agent different from an ordinary service?** Both can be typed software components. Here an agent has a registered role, version, capabilities, constraints and authority to contribute to an exchange. The planner can propose allowed work. A host service decides whether it is permitted. None of this requires a model.
+
+**How do the four roles collaborate?** The planner proposes a bounded sequence. Analysis publishes observations to its task key. Verification uses that key and reopens the source. Synthesis combines both keys and joins verdicts by finding ID. The host rejects a report that differs from this partition. A fresh reader can reconstruct the outcome from PostgreSQL.
+
+**How does discovery choose between candidates?** Filter by owner, active revision, scope, pinned membership, all required capabilities and grants. Prefer the most optional matches, then higher priority, then smaller UUID. An extra optional match can beat a higher priority. No eligible match yields an explicit failure. A single pass over `n` candidates costs expected `O(n × (c + q))` with sets for `c` advertised and `q` requested items. Database query cost is separate. A stable winner need not share load fairly.
+
+**Why use a protocol inside one process?** A typed envelope constrains payloads and names the actor, intended recipient, task, workflow, deadline and protocol. Transport-independent validation, logging and durable receipts make a future authenticated transport possible. Authentication still has to establish the actor outside the message.
+
+**Correlation or causation?** Correlation groups all 17 messages in the example. Causation points to one specific predecessor. The verification request follows that task's acceptance, while all three delegation proposals share the planner's result as their parent.
+
+**Delegation or scheduling?** Delegation answers which authorized participant can handle a particular input. Scheduling determines when dependencies permit execution and which ready work gets capacity. The current example calls roles in a fixed sequence and leaves the draft in `CREATED`.
+
+**How can two agents safely write shared context?** Each reads a revision and proposes a patch. Under the row lock the host refreshes the workflow, compares versions and increments exactly once. If both read 1, one writes 2 and the other gets `STALE_CONTEXT`. A fresh check can permit its disjoint key at revision 3. Append-only keys retain attribution and prevent silent overwrites. Lock contention and JSONB rewrite cost limit this approach to bounded contexts.
+
+**What makes a replay idempotent?** After permission checks the bus compares the canonical digest for a message UUID. An identical replay gets the recorded receipt without another event or patch. A changed payload conflicts. A new ID cannot repeat a completed step. This is a guarantee for recorded effects within the database, with no guarantee that external computation ran only once.
+
+**What bounds autonomy?** Only a root planner may delegate to approved specialists. The host checks proposal ancestry, repeated assignments, remaining time, task count, encoded sizes and message count. A missing agent, cancellation or exhausted budget stops progress. No agent gets a shell or chooses a path.
+
+**What does verification establish?** The verifier checks the workflow, snapshot, file, line, digest and claim semantics against the bytes. A declared version is observable. Inferring a live deployment would require different evidence. A missing citation stays unresolved even if the claim sounds plausible.
+
+**How would a model change this design?** Current handlers use rules and the provider test double echoes text. A future model would generate uncertain outputs with latency and budget costs. The host must keep validating schemas, evidence and permissions independently of the model.
+
+**Why build the core independently?** Explicit selection, transactional receipts and concurrency policies let each invariant be tested against PostgreSQL. The cost is maintaining those contracts ourselves. Nanda Town supplied conceptual inspiration for capability-based cooperation. There is no claim of protocol compatibility or connection to it.
+
 ## Phase 1 implementation questions
 
 | Question | Explanation |

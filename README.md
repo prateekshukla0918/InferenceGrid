@@ -2,9 +2,9 @@
 
 **Distributed Multi-Agent AI Orchestration & Inference Platform**
 
-InferenceGrid is a proposed execution platform for coordinating specialized AI agents across dependency-aware workflows. Its first demonstration will analyze a pinned repository, run independent reviews and verify each finding against source evidence before writing a report.
+InferenceGrid coordinates specialized agents through typed messages, a PostgreSQL registry and a versioned workspace. A local example reads two approved fixture files, checks each claim against the source and produces a report.
 
-**Phase 1 · Backend foundation.** FastAPI supports accounts, cookie sessions, owner-scoped workflow drafts, persistent history, structured request logs and database readiness. Drafts stay in `CREATED`. Agent registration, graph execution, workers, model calls, dashboards and benchmarks remain planned. See [progress and verification](PROGRESS.md) and the [phase roadmap](ROADMAP.md).
+**Phase 2 · Multi-agent collaboration.** The FastAPI control plane supports accounts, cookie sessions, owner-scoped drafts, agent management, capability discovery and read-only interaction history. The four agents use deterministic rules. Drafts stay in `CREATED`. Graph execution, workers, model calls, dashboards and benchmarks remain planned. See [progress and verification](PROGRESS.md) and the [roadmap](ROADMAP.md).
 
 ## Run locally
 
@@ -29,6 +29,18 @@ uv run --locked python scripts/smoke.py
 ```
 
 The script registers and signs in two generated users, verifies `/auth/me`, creates and reads a draft, checks foreign access, revises and deletes its own draft, then logs out and checks revocation. It leaves two synthetic accounts per run. Credentials stay in memory. Wait for the one-minute rate window if repeated runs return 429.
+
+### Run the four-agent example
+
+With the local cluster initialized, run these commands from the repository root. The API server can be stopped.
+
+```sh
+sh scripts/postgres.sh status || sh scripts/postgres.sh start
+IG_ENV=test uv run --locked alembic upgrade head
+IG_ENV=test uv run --locked python -m inferencegrid.agents.demo
+```
+
+The command creates a synthetic owner, four built-in definitions and one draft in the test database. It prints the committed report, the role revisions and the ordered message types. Check that the component and PostgreSQL declarations have line references and the claim about two regions stays unresolved. See the [walkthrough](docs/DEMO_WORKFLOW.md) for the actual output and retention details.
 
 ### Configuration
 
@@ -66,9 +78,9 @@ The [architecture diagrams](docs/ARCHITECTURE.md) show the proposed control, dat
 | Area | Baseline |
 | --- | --- |
 | Control plane | Python 3.12, FastAPI, Pydantic, Uvicorn and AsyncIO |
-| Scheduling and agents | Independently implemented DAG scheduler, typed agent messages and bounded templates |
-| Storage and dispatch | PostgreSQL 17, SQLAlchemy, Alembic and Redis 7+ Streams |
-| Inference | Explicit fixture adapter for tests, Ollama for genuine local inference, optional future remote adapters |
+| Scheduling and agents | Typed agent messages and bounded templates today, local DAG scheduling planned for Phase 3 |
+| Storage and dispatch | PostgreSQL 17, SQLAlchemy and Alembic today, Redis Streams planned for Phase 4 |
+| Inference | Test-only echo adapter today, local model inference planned for Phase 5 |
 | Dashboard | React, TypeScript, Vite, pnpm and WebSockets with REST replay |
 | Development | uv, Ruff, mypy, pytest, native services or optional Docker Compose |
 | Operations | Structured logs, correlation IDs, metrics and trace context with optional OpenTelemetry export |

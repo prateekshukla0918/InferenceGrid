@@ -1,3 +1,3 @@
 # Persistence
 
-Provide repositories and transaction boundaries for state, budget reservations, events and dispatch records. Keep Redis publication and model calls outside database transactions. Phase 1 implements accounts, draft storage, event records and Alembic migrations here.
+The [PostgreSQL schema](../../../docs/DATABASE.md) stores accounts, drafts, events, agent revisions, capabilities and messages. Context lives on the owned workflow. Alembic revision `0003` is required. Budget reservations, worker attempts and dispatch records remain future work.

@@ -2,15 +2,31 @@
 
 ## Implemented in revision 0001
 
-PostgreSQL 17 owns durable state. Alembic creates three application tables and tracks its own revision. The API never creates tables on startup. See the [setup guide](../README.md) for migrations. The broader ER diagram and detailed catalog below describe the target design.
+PostgreSQL 17 owns durable state. The initial Alembic migration created three application tables. Revisions `0002` and `0003` extend them as described below. The API never creates tables on startup. See the [setup guide](../README.md) for migrations. The broader ER diagram and detailed catalog below describe the target design.
 
 | Table | Phase 1 columns and integrity |
 | --- | --- |
 | `users` | UUID PK, unique lowercase `email_normalized`, `password_hash`, checked `role`, nonnegative `session_epoch`, nullable `disabled_at` and `created_at`. The signed cookie references this account. There is no session token table. |
 | `workflows` | UUID PK, FK `owner_id`, name, state constrained to CREATED, JSONB graph in `definition` and JSONB `limits`, checked provider mode and failure policy, positive revision and event sequence, immutable creation key and digest, creation timestamp. Unique owner/key and B-tree on owner, creation time and UUID for backward history scans. |
-| `execution_events` | Composite PK `(workflow_id,seq)`, positive sequence, workflow FK with cascade on draft deletion, kind, request correlation UUID and creation timestamp. Only draft creation and update metadata are recorded. |
+| `execution_events` | Composite PK `(workflow_id,seq)`, positive sequence, workflow FK with cascade on draft deletion, kind, request correlation UUID and creation timestamp. Initially recorded draft creation and update metadata. |
 
-Every request gets a short-lived async session with commit or rollback before response delivery. Insert-on-conflict serializes owner-scoped creation keys. A locked owner lookup and revision check prevent lost edits. Draft changes and their events commit together. Physical deletion is limited to CREATED drafts. Automated retention, task tables, catalog tables, checkpoints, Redis and outbox delivery are future work.
+Every request gets a short-lived async session with commit or rollback before response delivery. Insert-on-conflict serializes owner-scoped creation keys. A locked owner lookup and revision check prevent lost edits. Draft changes and their events commit together. Physical deletion is limited to CREATED drafts. Automated retention, task tables, checkpoints, Redis and outbox delivery are future work.
+
+## Implemented in revisions 0002 and 0003
+
+An upgrade from `0001` keeps users, session epochs and workflow IDs. Run `uv run --locked alembic upgrade head` for development and repeat with `IG_ENV=test` for the test database. Check both with `alembic check`. Readiness requires `0003`. Six application tables are present at head.
+
+| Storage | Integrity and access path |
+| --- | --- |
+| `agent_definitions` in `0002` | UUID per revision, owner FK, unique owner/name/version and one current row per owner/name via partial unique index. Role, positive revision and JSON container checks. An owner/creation/ID index supports paging. A locked update retires one revision and inserts its replacement atomically. |
+| `agent_capabilities` in `0002` | FK to definition with cascade. Composite PK on agent, skill and version. v1 capability names are checked and `ix_capability_lookup` covers skill, version and agent. Application policy also checks role, scope and grants. |
+| `agent_messages` in `0003` | UUID primary key, composite owner FKs to workflow and both endpoints, causal FK within workflow, unique workflow/sequence and workflow/interaction/type. PostgreSQL checks v1, positive sequence and deadline ordering. A workflow/correlation/sequence index supports tracing. Store the typed JSONB payload, digest and separate creation and receipt timestamps. |
+| `workflows` additions | Trusted nullable `collaboration` holds the pinned grant. `context` defaults to an empty JSONB object with a 128 KiB check. `context_revision` starts at zero, independent of the draft ETag. Each key names an interaction and holds one attributed, timestamped, immutable output. |
+| `execution_events` additions | JSONB `data` defaults to an empty object. A receipt and its metadata event share the workflow sequence. Creation and editing still consume sequence numbers, so message history may have gaps. |
+
+The delegation receipt is the assignment record. Evidence belongs to the typed result and context. There are no task or attempt rows. The [protocol](AGENT_PROTOCOL.md) explains replays and write conflicts. A workflow row lock serializes validation and the revision increment. A transaction savepoint rolls back a rejected delivery, including its receipt. Caller commit controls durability.
+
+Deleting a draft cascades its messages and events and removes the context. Account and agent revisions persist. There is no automated expiry of stored records. Treat payloads and the database as private. A downgrade removes Phase 2 data. Tests exercise rollback in an isolated schema, including an upgrade of populated `0001` tables.
 
 ## Proposed full schema
 

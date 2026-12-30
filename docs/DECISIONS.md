@@ -121,3 +121,23 @@ Status for ADR-001 through ADR-010 — accepted for design in Phase 0, pending i
 - **Disadvantages** — Logout revokes all devices. Local peer authentication assumes a trusted OS account. Users must install native PostgreSQL tools.
 - **Trade-off** — Keep the original cookie contract and use the same database engine in both environments while accepting different local and CI provisioning.
 - **Revisit when** — Device-specific logout, external identity providers, shared hosts or public deployment require different controls.
+
+## ADR-013 · Local agent selection and authority
+
+- **Context** — A draft needs collaboration without user code, an inference runtime or a worker fleet.
+- **Selected approach** — Store versioned definitions per owner. Restrict roles to reviewed handlers. Select by mandatory skills and grants, optional coverage, priority and stable UUID. Recheck the pinned version at delivery. Reserve system names for host provisioning.
+- **Alternatives considered** — A framework-owned router, user plugins, database-only ranking or random selection.
+- **Advantages** — Reproducible choices and explicit authorization can be tested independently of a model or transport.
+- **Disadvantages** — Adding a role requires reviewed code and schema changes. A stable winner can monopolize work.
+- **Trade-off** — Favor transparent eligibility and predictable outcomes over adaptive ranking. Treat every replaced revision as unavailable to existing pins.
+- **Revisit when** — Worker health, queue capacity, a larger catalog or fairness requirements provide evidence for a different ranking policy.
+
+## ADR-014 · Local receipts and optimistic context
+
+- **Context** — The Phase 0 worker proposal assumes a task and attempt already exist. The current host only needs bounded interactions on an owned draft.
+- **Selected approach** — Use an interaction UUID, a unique receipt per step and a canonical digest. Store a trusted grant separately from the graph. Require an expected context revision under a workflow row lock and one attributed key per interaction. The host records outcomes and metadata events transactionally.
+- **Alternatives considered** — In-memory messaging, a separate store for every context key, premature worker attempts or a distributed queue.
+- **Advantages** — A process restart preserves committed evidence and history. A stale writer gets a visible conflict. The original draft lifecycle and ETag remain intact.
+- **Disadvantages** — Operations on one workflow serialize. Rechecking up to 64 receipts and rewriting bounded JSONB would be costly for long histories. Deleting a draft removes its evidence.
+- **Trade-off** — Accept a single local host, a fixed demonstration sequence and a maximum of one delegation edge under the design ceiling of three. Keep the demo transaction short by restricting tools to two small local reads.
+- **Revisit when** — Phase 3 adds executable tasks and Phase 4 needs authenticated worker assignments, durable dispatch and retry semantics. Remote or slow provider work must run outside database locks.

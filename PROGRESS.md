@@ -2,7 +2,7 @@
 
 ## Phase 2 · Multi-agent collaboration
 
-**In progress.** Began from verified `9ae3e83` with a clean checkout, the established repository-local author, and local and remote main synchronized. All 34 Phase 1 tests, dependency audit, migration checks, documentation checks and the HTTP smoke test passed before editing.
+**Phase 2 complete · 30 December 2026.** Began from verified `9ae3e83` with a clean checkout, the established repository-local author, and local and remote main synchronized. All 34 Phase 1 tests, dependency audit, migration checks, documentation checks and the HTTP smoke test passed before editing.
 
 ### Verified milestones
 
@@ -10,6 +10,49 @@
 2. **Messaging and context** — Registry commits `beccd48` and `ff3bef5` reached main and passed [hosted verification](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52685410928). Added typed envelopes, the fixture-only provider boundary, owner-bound message and context projections, role and causal checks, deduplication and version-checked PostgreSQL writes. Both databases are at `0003`. All 50 tests passed, including a populated `0001` upgrade and a concurrent stale-context rejection. Next, bind the restricted fixture tools and four role implementations to the local transport and verify the demonstration.
 3. **Local collaboration** — `e7b2dd6`, `70fa207` and `1090a1b` passed [hosted verification](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52686144500). Added bounded delegation, four deterministic role implementations, a restricted fixture reader and the demonstration. All 62 tests passed. Two distinct analysts raced at revision 1, one conflicted and a validated retry preserved both outputs. A separate process recovered all 17 receipts and four revisions for `87560897-6e33-4c25-9d5e-364a89ab9dc8`. Two declarations were verified and the regional deployment claim remained unresolved. Next, check hosted CI, finish documentation and repeat the full verification suite.
 4. **Evidence and observability checks** — `475f539`, `f56b47f` and `11514ab` passed [hosted verification](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52716067938). Added host validation of submitted verdicts, stronger evidence binding and separate CLI logs. All 64 tests passed, including rejection of a deliberately unreliable verifier and candidates missing one required skill or grant. For `a2075aad-aeb3-4b92-b294-eef876a39a56` a second process compared the committed report, versions and 17 receipts against the demonstration output. All 25 structured records shared one correlation ID. Next, confirm this push and publish the checked documentation.
+5. **Publication** — The implementation through `a74c1fc` is synchronized with GitHub main. [Backend verification](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52717186264) passed all 13 steps on that commit, including migrations and all regression tests. The final documentation covers local operation, protocol and trust boundaries, decision records, interview questions and the Phase 3 handoff.
+
+### Final local verification · 30 December 2026
+
+All 64 tests passed on Python 3.12 with PostgreSQL 17. The 17 unit and 47 integration cases include the original 12 unit and 22 integration cases and 30 additional checks. The Phase 1 migration and tests are intact. The populated upgrade preserved the account, session epoch and draft. The disposable schema cycle reached head, downgraded and upgraded again. Both local databases reported `0003 (head)` with no drift.
+
+Ruff passed lint and formatting on 93 files. Strict mypy passed on 59 source files. The documentation checker validated 33 Markdown files, nine JSON examples, 26 requirements across 10 phases and all three lifecycle maps. The current registration, discovery and delegation examples also passed runtime schema validation. Actionlint passed. The locked audit found no known vulnerabilities or adverse project statuses among 46 packages. The wheel included both fixture files and the runtime modules. The tracked-file scan found no generated private settings, credential patterns or trailing whitespace.
+
+The live loopback API exposed 20 operations on 15 paths. Registration, login, session checks, draft creation, read, update, deletion, foreign denial and revoked-cookie replay passed. Integration tests independently covered registry ownership, cross-workflow isolation, CSRF, causal routing, a two-writer race, rejected patches, cancellation, budget exhaustion, verifier tampering and recovery in a fresh Python interpreter.
+
+### Reproduction
+
+Run after the first-time [local setup](README.md). Use the checkout-local PostgreSQL server and separate test environment. The workflow linter also requires Go.
+
+```sh
+sh scripts/postgres.sh status || sh scripts/postgres.sh start
+uv sync --locked
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked mypy
+uv run --locked python scripts/check_docs.py
+uv run --locked alembic current
+uv run --locked alembic check
+IG_ENV=test uv run --locked alembic current
+IG_ENV=test uv run --locked alembic check
+uv run --locked pytest -q tests/unit
+IG_ENV=test uv run --locked pytest -q tests/integration
+go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9 .github/workflows/backend.yml
+uv audit --locked
+uv build --wheel --out-dir .local/phase2-wheel
+IG_ENV=test uv run --locked python -m inferencegrid.agents.demo > .local/phase2-demo.json 2> .local/phase2-interactions.jsonl
+IG_ENV=test uv run --locked pytest -q tests/integration/test_collaboration.py -k persisted_demo
+```
+
+For live HTTP verification run `IG_ENV=test uv run --locked python -m apps.api.main`, then `uv run --locked python scripts/smoke.py` from a second terminal. Stop that API with Ctrl+C. Inspect the [demonstration](docs/DEMO_WORKFLOW.md) for the observed declarations, unresolved hypothesis and commands to display the report directly.
+
+Use `git log --oneline 9ae3e83..HEAD` to identify the implementation and this documentation commit. Check `git rev-parse HEAD origin/main`, `git ls-remote origin refs/heads/main` and `git rev-list --left-right --count main...origin/main` for matching tips and zero divergence. Each milestone used a fast-forward push on main. The final documentation run is available in the [hosted verification history](https://github.com/prateekshukla0918/InferenceGrid/actions/workflows/backend.yml).
+
+### Limitations and next tasks
+
+The host uses a fixed sequence, deterministic rules, one delegation level and two bundled files. Each demo leaves a synthetic owner and draft in the selected local database. Context is append-only per interaction with explicit retries on stale versions. The in-process transport has no distributed delivery or execution guarantee. The provider adapter is a test double. No real model, general repository intake, scheduler, distributed worker or dashboard has been implemented.
+
+**Stop at Phase 2.** With separate authorization, Phase 3 should introduce graph admission and cycle rejection, dependency and priority handling, durable tasks and attempts, bounded local execution, lifecycle APIs, cancellation and failure policies. Exercise diamond joins, races, budgets and slot limits before any distributed work.
 
 ## Phase 1 · Backend foundation
 

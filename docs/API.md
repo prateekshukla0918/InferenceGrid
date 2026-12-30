@@ -1,8 +1,8 @@
 # API v1 contract
 
-## Phase 1 implementation
+## Implemented accounts and drafts
 
-Only the following operations are implemented. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The extended contract below remains the target for future phases.
+The first two sections describe the running API through Phase 2. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
 
 | Method and path | Request and authorization | Response |
 | --- | --- | --- |
@@ -22,7 +22,57 @@ Only the following operations are implemented. Paths are relative to `/api/v1`. 
 - `Summary = {id,name,state,provider_mode,revision,created_at}`. `Detail` adds `graph,limits,failure_policy,event_seq`. Drafts retain `CREATED` through edits. No execution counters or simulated results are returned. History is ordered newest first with UUID tie-breaking. A signed cursor binds owner and state filter.
 - Use the quoted ETag verbatim, for example `If-Match: "1"`. Missing revision returns 428, stale revision 412, non-draft mutation 409 and missing or foreign resource 404. Every supplied field replaces the prior value, including whole graphs and limits. Null and unknown fields are rejected. Deleting the draft releases the creation key. The [decision record](DECISIONS.md) covers this extension.
 - Phase 1 checks node count, shapes, unique keys and edges, valid endpoints, self-links, nesting, snapshot ID syntax, time (1–600 s) and tokens (1–16,384). Agent IDs and capabilities are inert metadata. Registry authorization, capability-specific inputs, cycles and execution admission are deferred. The example below can be saved without installing a model or creating agents.
-- `/workflows/validate`, start, cancel, results, event feeds, agents, models, worker controls, metrics and sockets are unavailable. Do not interpret a saved draft as a validated executable graph.
+- `/workflows/validate`, start, cancel, workflow results, event feeds, models, worker controls, metrics and sockets are unavailable. A saved draft has not passed execution admission.
+
+## Implemented registry and history
+
+All nine operations use the signed-in owner, existing throttling, error envelope and correlation ID. POST and PATCH require Origin and CSRF headers, including discovery. An absent session returns 401. Private IDs belonging to another owner return 404. For list operations use `limit` from 1 to 100, default 25.
+
+| Method and path | Input | Result |
+| --- | --- | --- |
+| POST `/agents` | Registration below | 201 definition and ETag, 409 duplicate owner/name, 403 reserved `system.` prefix |
+| GET `/agents` | Optional `capability`, `limit` and signed `cursor` | 200 `{items,next_cursor}` with current revisions. Filtering also enforces enabled and available. Cursors bind owner and filter. |
+| GET `/agents/{agent_id}` | Revision UUID | 200 definition and ETag, including a historical revision if owned |
+| PATCH `/agents/{agent_id}` | Quoted `If-Match` and nonempty subset of `description,config,capabilities,tool_grants,enabled` | 201 new UUID, revision and ETag. Missing precondition 428, stale 412, read-only built-in 403. |
+| GET `/agents/{agent_id}/capabilities` | Revision UUID | 200 `{agent_id,version,capabilities}` |
+| POST `/agents/discover` | Requirements below | 200 `{agent_id,version,required,matched_optional,priority,scope,tools}` or 404 `NO_ELIGIBLE_AGENT` |
+| GET `/workflows/{workflow_id}/messages` | Exclusive `after` sequence, default 0, and `limit` | 200 `{items,next_after}` ordered by ascending workflow event sequence. Items omit payload and digest. |
+| GET `/workflows/{workflow_id}/context` | Owner | 200 `{revision,entries}` keyed by interaction UUID, initially revision zero and an empty map |
+| GET `/workflows/{workflow_id}/context/{task_id}` | Owner and key in this workflow | 200 `{agent_id,role,revision,updated_at,value}` or 404 for a missing key |
+
+### Registration example
+
+```json
+{
+  "name": "Fixture analyst",
+  "description": "Read approved declarations",
+  "role": "analysis",
+  "capabilities": [
+    {"capability": "analysis.text", "version": 1, "constraints": {"scope": "fixture"}},
+    {"capability": "repository.inventory"}
+  ],
+  "config": {"priority": 20, "timeout_seconds": 10, "available": true, "scope": "fixture"},
+  "tool_grants": ["fixture.read"],
+  "enabled": true
+}
+```
+
+A definition adds `id,version,current,builtin,protocol_version,input_schema,output_schema`. Server-defined role pairs are planner with `workflow.plan`, analysis with `analysis.text`, verifier with `evidence.verify` and synthesis with `report.compose`. Only analysis may add `repository.inventory`. Capability version defaults to 1. Configuration allows priority 0–100, timeout 1–120 seconds and either fixture or metadata scope. Capability scopes must agree. Tool grants default to empty. Only analysis and verifier in fixture scope may request `fixture.read`. Invalid combinations return 422.
+
+Use `{"enabled":false}` to deactivate and `{"enabled":true}` against the replacement UUID to reactivate. Each supplied nested object or list replaces its predecessor, with omitted configuration fields taking defaults. A pinned old revision becomes unavailable. Refresh the definition before resubmitting a stale edit.
+
+### Discovery example
+
+```json
+{
+  "required": ["analysis.text"],
+  "optional": ["repository.inventory"],
+  "tools": ["fixture.read"],
+  "scope": "fixture"
+}
+```
+
+The [selection policy](ARCHITECTURE.md) returns one match. Discovery grants no execution authority. The host alone initializes membership and submits [messages](AGENT_PROTOCOL.md). There is no public delegation, raw message submission or context write route.
 
 ## Full target contract
 

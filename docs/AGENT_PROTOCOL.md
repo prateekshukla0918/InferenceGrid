@@ -1,8 +1,60 @@
 # Agent protocol v1
 
-Proposed internal JSON protocol. Role agents collaborate through the engine under their owner's workflow policy. Agents are registered definitions executed by workers. A message is a request for the engine to validate, never a grant of authority. Redis task deliveries carry references separately.
+## Implemented local profile · Phase 2
 
-## Envelope
+The [local engine](ARCHITECTURE.md) uses `inferencegrid.protocols.agents.Envelope` and the envelope fields in the table below. Every local message has a `task_id`, including discovery and cancellation. It identifies one interaction in an owned workflow. It does not identify a scheduled task or execution attempt. The host supplies the authenticated local actor separately and checks its active revision on every submission. A message cannot grant authority.
+
+### Local exchange
+
+| Message | Local payload and transition |
+| --- | --- |
+| `capability.discover` | Planner to itself once, with `required` set to `["workflow.plan"]`. Discovery calls use typed `Needs` with optional skills, tools and scope. |
+| `task.delegate` | Planner to an eligible specialist after the root result. Includes the skill, depth and a typed `task` with requirements and role input. |
+| `task.accept` | Assigned specialist to planner, with the current `context_revision`. |
+| `verification.request` | Planner to assigned verifier after acceptance, with snapshot and ordered finding UUIDs from the assigned analysis. |
+| `verification.result` | Verifier to planner. Each requested ID has one verdict of `verified`, `rejected` or `insufficient` and a reason. The bus reopens the pinned fixture and rejects any verdict that conflicts with the source. |
+| `context.update` | Assigned role to planner, proposing a typed output at its own task UUID namespace and a `base_revision`. The verifier must use its accepted decision payload. |
+| `agent.result` | Assigned role to planner. Includes workflow, task, agent, success status, output matching the patch, revision, evidence, warnings, errors and completion time. |
+| `agent.failure` | Assigned role returns a safe code and fixed detail. The host returns a failed result with no output. No patch is published. |
+| `cancellation` | Planner to assigned agent on an open exchange. A task cancellation ends its chain. A workflow cancellation blocks subsequent new messages. No draft state transition occurs. |
+
+The root input carries a snapshot digest, a question up to 256 characters and a goal of `analysis`, `verification` or `report`. The three possible plans are prefixes of `analysis.text`, `evidence.verify`, `report.compose` in that order. A local delegation payload has this shape, with the snapshot taken from the bundled fixture.
+
+```json
+{
+  "capability": "analysis.text",
+  "depth": 1,
+  "task": {
+    "requirements": {
+      "required": ["analysis.text"],
+      "optional": ["repository.inventory"],
+      "scope": "fixture",
+      "tools": ["fixture.read"]
+    },
+    "input": {
+      "snapshot_id": "4b645316218883b84525ca9adb0bb182a7e457bca0ce654cdcf0c03d78f0cc0e",
+      "claim": "The service runs in two regions."
+    }
+  }
+}
+```
+
+Verification input names the analysis interaction. Synthesis input names both analysis and verification. The host checks that the review belongs to that analysis and reconstructs the allowed partition before accepting a report. See [observations and evidence](DEMO_WORKFLOW.md).
+
+### Local admission, concurrency and errors
+
+- `canonical` emits compact sorted UTF-8 JSON. `decode` rejects over 64 KiB before parsing, duplicate keys, more than eight nested containers, missing envelope fields, unknown fields and versions other than `1.0`. The in-process bus receives typed objects and revalidates their fields, payload class and encoded size. Use UTC timestamps. New messages cannot be more than five seconds in the future or extend the parent or grant deadline.
+- `correlation_id` follows the entire review. `causation_id` points to the accepted parent, null only for the root. Each assignment uses a new task UUID and each subsequent step must follow its own latest receipt. One actor cannot send another actor's reply. A closed task cannot be reopened.
+- The bus locks the workflow and checks owner, actor, recipient and active pins before deduplication. An exact replay returns the original sequence even after the delivery window, without a new effect. Changed content under an existing ID returns `MESSAGE_CONFLICT`. Other workflows cannot replay that ID for a receipt. A retired participant gets `AGENT_UNAVAILABLE` and a disallowed role or unpinned participant gets `AGENT_DENIED`.
+- Only the planner may create a child, so effective depth is one or zero if constrained further. No recursive calls or equivalent assignments with the same skill and input. Limits are 16 generated tasks, 32 total including draft nodes, 64 accepted messages, 32 pinned participants and at most 600 seconds from initialization, shortened by the draft timeout. Each handler runs once with a 1–120 second cap and the remaining deadline. A missing candidate returns `NO_ELIGIBLE_AGENT`. Exceeding a limit stops that operation. There are no model turns or token charges.
+- Context starts empty at revision zero. Each task publishes one immutable output with its agent ID, role, UTC update time and new revision. Agents read their own entries. The planner reads all, analysts read the plan, verifiers read analysis, and synthesis reads analysis and verification. The owner gets an authenticated projection. Absent keys return `CONTEXT_MISSING`. An oversized aggregate fails with `CONTEXT_TOO_LARGE` above 128 KiB.
+- An optimistic expected revision is checked under a refreshed PostgreSQL row lock. Two writers at the same revision cannot both succeed. After `STALE_CONTEXT`, read the new version and explicitly revalidate a disjoint proposal before retrying. A savepoint protects the receipt, event and patch. The delegator groups publication and its final reply in a second enclosing savepoint. Durability requires caller commit. There is no autonomous retry, distributed delivery or exactly-once execution guarantee.
+
+## Planned worker profile
+
+The remaining sections preserve the Phase 0 target for future worker assignments. The examples with attempt IDs, scheduler calls, reference-only task inputs and token reservations are proposals. They are not accepted by the local profile. Workers will require an authenticated assignment and separately versioned compatibility checks.
+
+### Envelope
 
 | Field | Wire type | Rule |
 | --- | --- | --- |
@@ -19,7 +71,7 @@ Proposed internal JSON protocol. Role agents collaborate through the engine unde
 | `deadline` | RFC 3339 UTC string | After creation, still live at acceptance and no later than the parent and workflow deadlines. |
 | `payload` | JSON object | Strict discriminated schema for this message type. References resolve only within authorized data. |
 
-## Types and minimum payloads
+### Types and minimum payloads
 
 | Type | Required payload fields | Semantics |
 | --- | --- | --- |
@@ -35,7 +87,7 @@ Proposed internal JSON protocol. Role agents collaborate through the engine unde
 
 Use the [demo evidence schema](DEMO_WORKFLOW.md). A verification message is a typed exchange within an assigned task. Only the associated guarded task outcome settles the attempt.
 
-## Example exchange
+### Example exchange
 
 A planner delegates the inventory step. IDs and timestamps are illustrative.
 
@@ -82,7 +134,7 @@ The assigned agent replies after a worker has successfully claimed the task.
 }
 ```
 
-## Admission and concurrency
+### Admission and concurrency
 
 1. Enforce a 64 KiB encoded message limit, JSON object depth at most eight, strict field types and known fields only. Validate UUIDs, timestamps, payload bounds, task schema and capability versions. Never deserialize executable objects. Treat model and repository text as data.
 2. Authenticate before lookup. Reject foreign workflow, sender spoofing, bad causal ancestry, disallowed sender–recipient edges, mismatched attempt, expired grant and unauthorized tools. Pin agent versions at admission. Select enabled eligible agents by exact capability set then stable ID.
@@ -90,7 +142,7 @@ The assigned agent replies after a worker has successfully claimed the task.
 4. Read a filtered snapshot with `context_revision`. Each task owns `tasks/<task_id>`, while the engine owns immutable inputs, budgets, policy and verified evidence. Stage only allowed structured keys, never arbitrary paths. Apply a patch with compare-and-swap at successful commit. On conflict re-read, validate and rebase disjoint writes within remaining iterations. Reject overlapping stale writes. Failed attempts cannot publish partial context. Persist accepted messages, new revision and event atomically.
 5. A task result can propose work only through the [scheduler](ARCHITECTURE.md). A reply cannot recursively invoke an agent. Terminate on a final result, denied proposal, cancellation, timeout, exhausted allowance or repeated plan without progress.
 
-## Server ceilings
+### Server ceilings
 
 | Limit | Proposed local default and enforcement |
 | --- | --- |

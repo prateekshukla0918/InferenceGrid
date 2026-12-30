@@ -21,10 +21,14 @@ def require(condition: bool, message: str) -> None:
 
 
 def check_markdown() -> None:
-    paths = subprocess.check_output(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"],
-        cwd=ROOT,
-    ).decode().split("\0")
+    paths = (
+        subprocess.check_output(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"],
+            cwd=ROOT,
+        )
+        .decode()
+        .split("\0")
+    )
     files = {(ROOT / name).resolve() for name in paths if name}
     links = examples = 0
     for path in sorted(files):

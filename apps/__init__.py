@@ -1,0 +1,1 @@
+"""InferenceGrid application entry points."""

@@ -1,5 +1,13 @@
 # InferenceGrid progress
 
+## Phase 3 · Local DAG orchestration
+
+**In progress.** Started from synchronized `82db4d3`. The existing 64 tests, static checks, documentation checker, schema checks and dependency audit passed before editing.
+
+### Verified milestones
+
+1. **Graph and persistence** — Implemented adjacency lists, Kahn validation, deterministic heap order, guarded expansion and local state transitions. Applied additive `0004` to both PostgreSQL databases with no drift. All 80 tests passed. An isolated schema preserved populated `0003` data through upgrade, downgrade and re-upgrade. The original Phase 2 example still has 17 messages and four context revisions. Next, connect the task and attempt records to bounded local execution and the agent protocol.
+
 ## Phase 2 · Multi-agent collaboration
 
 **Phase 2 complete · 30 December 2026.** Began from verified `9ae3e83` with a clean checkout, the established repository-local author, and local and remote main synchronized. All 34 Phase 1 tests, dependency audit, migration checks, documentation checks and the HTTP smoke test passed before editing.

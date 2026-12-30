@@ -54,7 +54,11 @@ class Workflow(Timestamped, Base):
             name="ck_workflow_context",
         ),
         UniqueConstraint("owner_id", "create_key", name="uq_workflow_create"),
-        CheckConstraint("state = 'CREATED'", name="ck_draft_state"),
+        CheckConstraint(
+            "state IN ('CREATED','QUEUED','RUNNING','CANCELLING','COMPLETED','FAILED','CANCELLED') AND (state IN ('CREATED','CANCELLING','CANCELLED') OR (start_key IS NOT NULL AND deadline IS NOT NULL AND queued_at IS NOT NULL)) AND generated_count BETWEEN 0 AND 16",
+            name="ck_run_state",
+        ),
+        Index("ix_run_deadline", "state", "deadline"),
         CheckConstraint("length(btrim(name)) BETWEEN 1 AND 100", name="ck_draft_name"),
         CheckConstraint("revision > 0 AND event_seq > 0", name="ck_draft_revision"),
         CheckConstraint("provider_mode IN ('test','ollama')", name="ck_draft_mode"),
@@ -86,6 +90,18 @@ class Workflow(Timestamped, Base):
     context: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     context_revision: Mapped[int] = mapped_column(BigInteger, server_default="0")
     collaboration: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    start_key: Mapped[str | None] = mapped_column(Text)
+    start_digest: Mapped[str | None] = mapped_column(Text)
+    trace_id: Mapped[UUID | None]
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(Text)
+    generated_count: Mapped[int] = mapped_column(server_default="0")
+    counts: Mapped[dict[str, int]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 class ExecutionEvent(Timestamped, Base):
@@ -193,3 +209,95 @@ class AgentMessage(Timestamped, Base):
     )
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
     digest: Mapped[str] = mapped_column(Text)
+
+
+class WorkflowTask(Base):
+    __tablename__ = "workflow_tasks"
+    __table_args__ = (
+        ForeignKeyConstraint(["owner_id", "workflow_id"], ["workflows.owner_id", "workflows.id"]),
+        ForeignKeyConstraint(
+            ["owner_id", "agent_id"], ["agent_definitions.owner_id", "agent_definitions.id"]
+        ),
+        UniqueConstraint("workflow_id", "node_key", name="uq_task_key"),
+        UniqueConstraint("workflow_id", "id", name="uq_task_workflow"),
+        CheckConstraint(
+            "state IN ('PENDING','READY','RUNNING','SUCCEEDED','FAILED','SKIPPED','CANCELLED') AND priority BETWEEN 0 AND 100 AND depth BETWEEN 0 AND 3 AND remaining BETWEEN 0 AND 31 AND generation >= 0 AND revision>0",
+            name="ck_task_bounds",
+        ),
+        CheckConstraint(
+            "(state = 'SUCCEEDED') = (winner_id IS NOT NULL) AND (state = 'SUCCEEDED') = (result IS NOT NULL) AND (state = 'SUCCEEDED') = (result_digest IS NOT NULL)",
+            name="ck_winner",
+        ),
+        ForeignKeyConstraint(
+            ["id", "winner_id"],
+            ["execution_attempts.task_id", "execution_attempts.id"],
+            name="fk_task_winner",
+            use_alter=True,
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        Index("ix_task_state", "workflow_id", "state"),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    workflow_id: Mapped[UUID]
+    owner_id: Mapped[UUID]
+    agent_id: Mapped[UUID]
+    node_key: Mapped[str] = mapped_column(Text)
+    spec: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    priority: Mapped[int]
+    depth: Mapped[int]
+    state: Mapped[str] = mapped_column(Text)
+    remaining: Mapped[int]
+    generation: Mapped[int] = mapped_column(server_default="0")
+    revision: Mapped[int] = mapped_column(BigInteger, server_default="1")
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    winner_id: Mapped[UUID | None]
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    result_digest: Mapped[str | None] = mapped_column(Text)
+    error_code: Mapped[str | None] = mapped_column(Text)
+
+
+class TaskDependency(Base):
+    __tablename__ = "task_dependencies"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workflow_id", "parent_id"], ["workflow_tasks.workflow_id", "workflow_tasks.id"]
+        ),
+        ForeignKeyConstraint(
+            ["workflow_id", "child_id"], ["workflow_tasks.workflow_id", "workflow_tasks.id"]
+        ),
+        CheckConstraint("parent_id <> child_id", name="ck_edge"),
+        Index("ix_dependency_reverse", "workflow_id", "child_id", "parent_id"),
+    )
+    workflow_id: Mapped[UUID] = mapped_column(primary_key=True)
+    parent_id: Mapped[UUID] = mapped_column(primary_key=True)
+    child_id: Mapped[UUID] = mapped_column(primary_key=True)
+
+
+class ExecutionAttempt(Base):
+    __tablename__ = "execution_attempts"
+    __table_args__ = (
+        UniqueConstraint("task_id", "id", name="uq_attempt_identity"),
+        UniqueConstraint("task_id", "ordinal", name="uq_attempt_ordinal"),
+        UniqueConstraint("task_id", "generation", name="uq_attempt_generation"),
+        CheckConstraint(
+            "state IN ('RUNNING','SUCCEEDED','FAILED','TIMED_OUT','CANCELLED') AND (state='RUNNING') = (finished_at IS NULL) AND ordinal>0 AND generation>0 AND deadline>started_at",
+            name="ck_attempt",
+        ),
+        Index("uq_live_attempt", "task_id", unique=True, postgresql_where=text("state='RUNNING'")),
+        Index(
+            "uq_winning_attempt", "task_id", unique=True, postgresql_where=text("state='SUCCEEDED'")
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    task_id: Mapped[UUID] = mapped_column(ForeignKey("workflow_tasks.id"))
+    ordinal: Mapped[int]
+    generation: Mapped[int]
+    state: Mapped[str] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    deadline: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(BigInteger, server_default="1")

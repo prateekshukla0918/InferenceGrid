@@ -1,5 +1,11 @@
 # InferenceGrid progress
 
+## Phase 5 · Intelligent inference
+
+Started from synchronized `c1c9ce1`. All 134 existing tests passed before edits. Git identity is unchanged.
+
+1. **Provider and registry** — Added a configuration-backed allowlist, revision health checks, resource and capability filters, latency and cost ordering, structured responses and an async loopback Ollama adapter. All 40 unit tests and static checks passed. A private Ollama instance with Qwen2.5 0.5B Q4_K_M returned both fixture declarations and a measurement suggestion in direct probes. These probes precede workflow integration. Next, enforce reservations, ownership and execution fences around each call.
+
 ## Phase 4 · Distributed execution
 
 Started 30 December 2026 from synchronized `273c5bc`. Before editing, all 106 existing tests, four local DAG demonstrations and two HTTP smoke checks passed. Repository-local Git identity is unchanged.

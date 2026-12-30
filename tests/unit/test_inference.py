@@ -1,0 +1,125 @@
+from uuid import uuid4
+
+import httpx
+import pytest
+from inferencegrid.agents.evidence import read_fixture, snapshot, verify
+from inferencegrid.inference.analysis import cache_key, project, render, validate
+from inferencegrid.inference.catalog import Model, health, route
+from inferencegrid.inference.provider import OllamaAdapter, ProviderError, Suggestion, infer
+from inferencegrid.protocols.agents import AnalysisInput
+
+BASE = Model(
+    name="fast:1",
+    provider="ollama",
+    version="a" * 64,
+    capabilities=("extract",),
+    latency_ms=10,
+    cost_units=5,
+    memory_mib=512,
+)
+CHEAP = BASE.model_copy(update=dict(name="cheap:1", version="b" * 64, cost_units=1, latency_ms=50))
+
+
+def test_policy_constraints_and_fallback() -> None:
+    models = (
+        BASE,
+        CHEAP,
+        BASE.model_copy(update=dict(name="large:1", memory_mib=4096)),
+        BASE.model_copy(update=dict(name="small:1", context=512)),
+        BASE.model_copy(update=dict(name="other:1", capabilities=("recommend",))),
+        BASE.model_copy(update=dict(name="fixture:1", provider="test")),
+    )
+    status = {m.name: "healthy" for m in models}
+    chosen, reasons = route(
+        models,
+        status,
+        mode="ollama",
+        capability="extract",
+        minimum=600,
+        memory_mib=1024,
+        policy="latency",
+    )
+    assert chosen == BASE
+    assert reasons == {
+        "large:1": "memory",
+        "small:1": "context",
+        "other:1": "capability",
+        "fast:1": "selected",
+        "cheap:1": "eligible",
+    }
+    assert (
+        route(
+            models,
+            status,
+            mode="ollama",
+            capability="extract",
+            minimum=600,
+            memory_mib=1024,
+            policy="cost",
+        )[0]
+        == CHEAP
+    )
+    assert (
+        route(
+            models,
+            status,
+            mode="ollama",
+            capability="extract",
+            minimum=600,
+            memory_mib=1024,
+            policy="latency",
+            excluded=BASE.version,
+        )[0]
+        == CHEAP
+    )
+    status[CHEAP.name] = "missing"
+    assert not route(
+        models,
+        status,
+        mode="ollama",
+        capability="extract",
+        minimum=600,
+        memory_mib=1024,
+        policy="latency",
+        excluded=BASE.version,
+    )[0]
+
+
+def test_projection_cannot_verify_invented_answer() -> None:
+    wf = uuid4()
+    files = read_fixture()
+    body = AnalysisInput(topic="architecture", snapshot_id=snapshot(files), claim="test")
+    wrong = project(body, files, wf, Suggestion(value="misread"))
+    assert verify(wrong.findings[0], files, wf).status == "rejected"
+    with pytest.raises(ValueError):
+        validate(body, '{"value":"ledger-reader","verified":true}')
+    req = render(body, files, 2)
+    original = cache_key(body, BASE, req)
+    assert original != cache_key(body, BASE, req.model_copy(update={"text": "changed"}))
+    assert original != cache_key(body, BASE.model_copy(update={"version": "c" * 64}), req)
+    assert original != cache_key(body, BASE.model_copy(update={"context": 1024}), req)
+
+
+async def test_probe_and_nonterminal_response() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(
+                200, json={"models": [{"name": BASE.name, "size": 123, "digest": CHEAP.version}]}
+            )
+        return httpx.Response(
+            200, json=dict(done=True, done_reason="length", model=BASE.name, response="{}")
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://localhost"
+    ) as client:
+        assert await health((BASE, CHEAP), client) == {
+            BASE.name: "revision_mismatch",
+            CHEAP.name: "missing",
+        }
+        files = read_fixture()
+        req = render(
+            AnalysisInput(topic="dependencies", snapshot_id=snapshot(files), claim="test"), files, 2
+        )
+        with pytest.raises(ProviderError, match="INVALID_RESPONSE"):
+            await infer(OllamaAdapter(BASE, client), req)

@@ -10,6 +10,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
+from inferencegrid.inference.catalog import Model, Policy
+
 
 class ClusterSettings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -76,6 +78,12 @@ class ClusterSettings(BaseSettings):
 
 
 class Settings(ClusterSettings):
+    models: tuple[Model, ...] = Field(default=(), max_length=12)
+    ollama_port: int = Field(default=11434, ge=1, le=65535)
+    inference_policy: Policy = "latency"
+    inference_memory_mib: int = Field(default=2048, ge=1, le=65536)
+    inference_cache_seconds: int = Field(default=0, ge=0, le=900)
+    inference_timeout: float = Field(default=15, gt=0, le=30)
     database_url: SecretStr
     session_secret: SecretStr = Field(min_length=32)
     session_seconds: int = Field(default=3600, ge=60, le=86400)
@@ -88,6 +96,8 @@ class Settings(ClusterSettings):
 
     @model_validator(mode="after")
     def check_settings(self) -> Self:
+        if len({m.name for m in self.models}) != len(self.models):
+            raise ValueError("Model tags must be unique")
         try:
             url = make_url(self.database_url.get_secret_value())
         except (ValueError, ArgumentError):

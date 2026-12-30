@@ -39,7 +39,7 @@ def require_draft(state: str) -> None:
         raise ServiceError(409, "INVALID_TRANSITION", "Only unstarted drafts can be changed.")
 
 
-# RETRY_WAIT and LOST are reserved for the later worker/retry profile.
+# Only lease loss can enter RETRY_WAIT, with immediate bounded reissue.
 WORKFLOW_EDGES = {
     "CREATED": {"QUEUED", "CANCELLING"},
     "QUEUED": {"RUNNING", "CANCELLING", "FAILED"},
@@ -49,9 +49,10 @@ WORKFLOW_EDGES = {
 TASK_EDGES = {
     "PENDING": {"READY", "SKIPPED", "CANCELLED"},
     "READY": {"RUNNING", "CANCELLED"},
-    "RUNNING": {"SUCCEEDED", "FAILED", "CANCELLED"},
+    "RUNNING": {"SUCCEEDED", "FAILED", "CANCELLED", "RETRY_WAIT"},
+    "RETRY_WAIT": {"READY"},
 }
-ATTEMPT_EDGES = {"RUNNING": {"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED"}}
+ATTEMPT_EDGES = {"RUNNING": {"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED", "LOST"}}
 TERMINAL = frozenset(("COMPLETED", "FAILED", "CANCELLED"))
 
 

@@ -8,7 +8,7 @@ from typing import Protocol
 from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from inferencegrid.errors import ServiceError
@@ -342,6 +342,10 @@ class LocalBus:
                 or attempt.task_id != assigned.id
                 or assigned.state != "RUNNING"
                 or attempt.generation != assigned.generation
+                or (
+                    attempt.lease_until is not None
+                    and await space.db.scalar(select(func.clock_timestamp() >= attempt.lease_until))
+                )
                 or message.deadline != attempt.deadline
                 or message.correlation_id != row.trace_id
                 or isinstance(message.payload, Needs | Delegation)

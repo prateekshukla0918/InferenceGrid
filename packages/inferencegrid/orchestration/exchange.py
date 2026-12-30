@@ -39,6 +39,7 @@ class Ticket:
     attempt: UUID
     deadline: datetime
     generation: int
+    worker: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -94,7 +95,7 @@ class Exchange:
         receipt = await self.bus.submit(sender, message)
         return receipt.message.message_id
 
-    async def prepare(self) -> Invocation:
+    async def inputs(self) -> tuple[Definition, dict[UUID, Output]]:
         t = self.ticket
         spec = t.spec
         task = spec.task
@@ -104,6 +105,21 @@ class Exchange:
         if not picked:
             raise ServiceError(409, "NO_ELIGIBLE_AGENT", "Assigned agent unavailable.")
         agent = await self.space.participant(self.grant, picked.agent_id)
+        # Snapshot only the immutable namespaces this role can read.
+        values: dict[UUID, Output] = {}
+        if isinstance(task.input, VerificationInput):
+            for key in task.input.sources:
+                values[key] = (await self.space.read(agent.id, key)).value
+            if isinstance(task.input, SynthesisInput):
+                key = task.input.verification_id
+                values[key] = (await self.space.read(agent.id, key)).value
+        return agent, values
+
+    async def prepare(self) -> Invocation:
+        t = self.ticket
+        spec = t.spec
+        task = spec.task
+        agent, values = await self.inputs()
         parents = tuple(
             await self.space.db.scalars(
                 select(TaskDependency.parent_id)
@@ -129,26 +145,18 @@ class Exchange:
         )
         revision = self.row.context_revision
         last = await self.send("task.accept", Acceptance(context_revision=revision), last)
-        # Restrict the detached input to immutable keys authorized for this role.
-        values: dict[UUID, Output] = {}
-        if isinstance(task.input, VerificationInput):
-            for key in task.input.sources:
-                values[key] = (await self.space.read(agent.id, key)).value
-            if isinstance(task.input, SynthesisInput):
-                key = task.input.verification_id
-                values[key] = (await self.space.read(agent.id, key)).value
-            else:
-                refs = tuple(
-                    f.id
-                    for key in task.input.sources
-                    for f in Analysis.model_validate(values[key]).findings
-                )
-                last = await self.send(
-                    "verification.request",
-                    VerificationRequest(snapshot_id=self.grant.snapshot_id, finding_refs=refs),
-                    last,
-                    outbound=True,
-                )
+        if isinstance(task.input, VerificationInput) and not isinstance(task.input, SynthesisInput):
+            refs = tuple(
+                f.id
+                for key in task.input.sources
+                for f in Analysis.model_validate(values[key]).findings
+            )
+            last = await self.send(
+                "verification.request",
+                VerificationRequest(snapshot_id=self.grant.snapshot_id, finding_refs=refs),
+                last,
+                outbound=True,
+            )
         return Invocation(t, agent, values, revision, last)
 
     async def publish(self, inv: Invocation, output: Output) -> Result:

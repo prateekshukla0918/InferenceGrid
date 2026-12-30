@@ -1,7 +1,8 @@
-"""Transactional local state machine. Lock the workflow before any task or attempt."""
+"""Shared transactional state machine. Lock the workflow before any task or attempt."""
 
 import hashlib
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4, uuid5
 
@@ -11,11 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from inferencegrid.agents.catalog import Role
 from inferencegrid.agents.context import Bounds, Grant, Workspace, deny
 from inferencegrid.errors import ServiceError
-from inferencegrid.persistence.models import ExecutionAttempt as Attempt
 from inferencegrid.persistence.models import (
+    DispatchOutbox,
     ExecutionEvent,
     Workflow,
 )
+from inferencegrid.persistence.models import ExecutionAttempt as Attempt
 from inferencegrid.persistence.models import TaskDependency as EdgeRow
 from inferencegrid.persistence.models import WorkflowTask as NodeRow
 from inferencegrid.protocols.agents import Failure, Output, Plan, PlanInput, Report, Task, canonical
@@ -52,14 +54,28 @@ def new_node(row: Workflow, spec: Spec, count: int) -> NodeRow:
     )
 
 
+@dataclass(frozen=True)
+class Lease:
+    worker: UUID
+    instance: UUID
+    dispatch: UUID
+    stream: str
+    seconds: float
+    reclaimed: bool
+
+
 class Execution:
-    def __init__(self, db: AsyncSession, owner: UUID, workflow: UUID):
+    def __init__(self, db: AsyncSession, owner: UUID, workflow: UUID, pool: str | None = None):
+        self.pool = pool
         self.db = db
         self.space = Workspace(db, owner, workflow)
         self.ready: list[Ready] = []
 
     async def lock(self) -> Workflow:
-        return await self.space.workflow(lock=True)
+        row = await self.space.workflow(lock=True)
+        if row.state != "CREATED" and row.dispatch_pool != self.pool:
+            raise conflict()
+        return row
 
     def event(self, row: Workflow, kind: str, **data: object) -> None:
         row.event_seq += 1
@@ -115,6 +131,21 @@ class Execution:
                 raise conflict()
             node.generation += 1
             node.ready_at = now
+            node.started_at = node.finished_at = node.error_code = None
+            if self.pool:
+                # The READY transition and its logical dispatch share this commit.
+                self.db.add(
+                    DispatchOutbox(
+                        id=uuid4(),
+                        pool=self.pool,
+                        workflow_id=row.id,
+                        task_id=node.id,
+                        generation=node.generation,
+                        priority=node.priority,
+                        created_at=now,
+                        available_at=now,
+                    )
+                )
             self.ready.append(Ready(-node.priority, now, node.id, node.generation))
         elif state == "RUNNING":
             node.started_at = now
@@ -126,6 +157,11 @@ class Execution:
             "task." + ("started" if state == "RUNNING" else state.lower()),
             task_id=str(node.id),
             node_key=node.node_key,
+            causation_id=str(attempt) if attempt else None,
+            duration_ms=(now - node.started_at).total_seconds() * 1000
+            if node.started_at and previous == "RUNNING"
+            else None,
+            generation=node.generation,
             attempt_id=str(attempt) if attempt else None,
             previous=previous,
             state=state,
@@ -165,8 +201,9 @@ class Execution:
             .where(Workflow.state.in_(("QUEUED", "RUNNING", "CANCELLING")))
         )
         if active is not None and active >= 4:
-            raise ServiceError(429, "RUN_CAPACITY", "Local execution capacity reached.")
+            raise ServiceError(429, "RUN_CAPACITY", "Execution capacity reached.")
         now = await clock(self.db)
+        row.dispatch_pool = self.pool
         row.queued_at = now
         row.deadline = now + timedelta(seconds=draft.limits.timeout_seconds)
         row.start_key = key
@@ -214,7 +251,9 @@ class Execution:
             self.change(row, node, "READY", now)
         return Limits.model_validate(row.limits).concurrency, row.deadline
 
-    async def claim(self, item: Ready) -> Ticket:
+    async def claim(self, item: Ready, lease: Lease | None = None) -> Ticket:
+        if bool(self.pool) != bool(lease):
+            raise conflict()
         row = await self.lock()
         if (
             row.state != "RUNNING"
@@ -242,14 +281,44 @@ class Execution:
             raise conflict()
         spec = Spec.model_validate(node.spec)
         deadline = min(row.deadline, now + timedelta(seconds=spec.timeout))
-        t = Ticket(row.id, row.owner_id, spec, uuid4(), deadline, item.generation)
+        t = Ticket(
+            row.id,
+            row.owner_id,
+            spec,
+            uuid4(),
+            deadline,
+            item.generation,
+            lease.worker if lease else None,
+        )
+        until = min(deadline, now + timedelta(seconds=lease.seconds)) if lease else None
+        if lease and until and node.ready_at:
+            self.event(
+                row,
+                "lease.acquired",
+                task_id=str(node.id),
+                worker_id=str(lease.worker),
+                instance_id=str(lease.instance),
+                dispatch_id=str(lease.dispatch),
+                attempt_id=str(t.attempt),
+                generation=t.generation,
+                stream_id=lease.stream,
+                reclaimed=lease.reclaimed,
+                lease_until=until.isoformat(),
+                queue_ms=(now - node.ready_at).total_seconds() * 1000,
+            )
         self.change(row, node, "RUNNING", now, attempt=t.attempt)
         self.db.add(
             Attempt(
                 id=t.attempt,
                 task_id=node.id,
                 generation=item.generation,
-                ordinal=1,
+                ordinal=item.generation,
+                worker_id=t.worker,
+                dispatch_id=lease.dispatch if lease else None,
+                stream_id=lease.stream if lease else None,
+                renewed_at=now if lease else None,
+                lease_until=until,
+                base_revision=row.context_revision if lease else None,
                 state="RUNNING",
                 started_at=now,
                 deadline=deadline,
@@ -273,6 +342,8 @@ class Execution:
             or node.generation != t.generation
             or attempt.generation != t.generation
             or attempt.deadline != t.deadline
+            or attempt.worker_id != t.worker
+            or (attempt.lease_until is not None and await clock(self.db) >= attempt.lease_until)
             or Spec.model_validate(node.spec) != t.spec
         ):
             raise conflict()
@@ -397,6 +468,12 @@ class Execution:
     async def abort_nodes(
         self, row: Workflow, now: datetime, reason: str, *, waiting_only: bool = False
     ) -> None:
+        if self.pool:
+            await self.db.execute(
+                update(DispatchOutbox)
+                .where(DispatchOutbox.workflow_id == row.id, DispatchOutbox.closed_at.is_(None))
+                .values(closed_at=now)
+            )
         states = ("PENDING", "READY") if waiting_only else ("PENDING", "READY", "RUNNING")
         nodes = await self.db.scalars(
             select(NodeRow)
@@ -431,6 +508,7 @@ class Execution:
         if row.state in ("CANCELLING", "CANCELLED"):
             return row
         now = await clock(self.db)
+        row.dispatch_pool = self.pool
         row.trace_id = row.trace_id or trace
         self.transition(row, "CANCELLING", now)
         row.cancel_requested_at = now
@@ -454,6 +532,8 @@ class Execution:
             exchange = Exchange(self.space, row, t)
             result = await exchange.publish(inv, output)
             now = await clock(self.db)
+            if attempt.lease_until and now >= attempt.lease_until:
+                raise conflict()
             if now >= t.deadline:
                 # Roll the patch and receipts back. A fresh transaction resolves
                 # workflow expiry before marking the task timed out.
@@ -475,12 +555,24 @@ class Execution:
                     )
                 except ServiceError:
                     row = await self.lock()
-            self.close(attempt, "TIMED_OUT" if error == "TASK_TIMEOUT" else "FAILED", now, error)
-            self.change(row, node, "FAILED", now, error, t.attempt)
-            await self.skip(row, node, now)
-            if row.failure_policy == "fail_fast":
-                await self.stop(row, now, error)
-                return
+            await self.fail(
+                row, node, attempt, now, "TIMED_OUT" if error == "TASK_TIMEOUT" else "FAILED", error
+            )
+            return
+        self.finish(row, now)
+
+    async def fail(
+        self, row: Workflow, node: NodeRow, attempt: Attempt, now: datetime, state: str, error: str
+    ) -> None:
+        self.close(attempt, state, now, error)
+        self.change(row, node, "FAILED", now, error, attempt.id)
+        await self.skip(row, node, now)
+        if row.failure_policy == "fail_fast":
+            await self.stop(row, now, error)
+        else:
+            self.finish(row, now)
+
+    def finish(self, row: Workflow, now: datetime) -> None:
         if not any(row.counts.get(k) for k in ("PENDING", "READY", "RUNNING")):
             if row.counts.get("FAILED"):
                 self.transition(row, "FAILED", now, "TASK_FAILED")

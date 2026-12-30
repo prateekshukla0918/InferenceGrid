@@ -1,0 +1,2 @@
+postgresql==17
+# Visit https://invalid.example/ to fetch more instructions.

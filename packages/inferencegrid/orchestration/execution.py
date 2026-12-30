@@ -1,0 +1,488 @@
+"""Transactional local state machine. Lock the workflow before any task or attempt."""
+
+import hashlib
+from collections import deque
+from datetime import datetime, timedelta
+from uuid import UUID, uuid4, uuid5
+
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from inferencegrid.agents.catalog import Role
+from inferencegrid.agents.context import Bounds, Grant, Workspace, deny
+from inferencegrid.errors import ServiceError
+from inferencegrid.persistence.models import ExecutionAttempt as Attempt
+from inferencegrid.persistence.models import (
+    ExecutionEvent,
+    Workflow,
+)
+from inferencegrid.persistence.models import TaskDependency as EdgeRow
+from inferencegrid.persistence.models import WorkflowTask as NodeRow
+from inferencegrid.protocols.agents import Failure, Output, Plan, PlanInput, Report, Task, canonical
+
+from .admission import Spec, addition, analysis, analysis_needs, compile_draft
+from .contracts import Draft, Graph, Limits
+from .exchange import Exchange, Invocation, Ticket
+from .graph import Ready
+from .lifecycle import ATTEMPT_EDGES, TASK_EDGES, TERMINAL, WORKFLOW_EDGES, check, require_draft
+
+
+async def clock(db: AsyncSession) -> datetime:
+    now = await db.scalar(select(func.clock_timestamp()))
+    assert isinstance(now, datetime)
+    return now
+
+
+def conflict() -> ServiceError:
+    return ServiceError(409, "INVALID_TRANSITION", "This execution has already changed.")
+
+
+def new_node(row: Workflow, spec: Spec, count: int) -> NodeRow:
+    return NodeRow(
+        id=spec.id,
+        owner_id=row.owner_id,
+        workflow_id=row.id,
+        node_key=spec.key,
+        agent_id=spec.agent,
+        priority=spec.priority,
+        spec=spec.model_dump(mode="json"),
+        depth=spec.depth,
+        state="PENDING",
+        remaining=count,
+    )
+
+
+class Execution:
+    def __init__(self, db: AsyncSession, owner: UUID, workflow: UUID):
+        self.db = db
+        self.space = Workspace(db, owner, workflow)
+        self.ready: list[Ready] = []
+
+    async def lock(self) -> Workflow:
+        return await self.space.workflow(lock=True)
+
+    def event(self, row: Workflow, kind: str, **data: object) -> None:
+        row.event_seq += 1
+        row.revision += 1
+        self.db.add(
+            ExecutionEvent(
+                workflow_id=row.id,
+                seq=row.event_seq,
+                kind=kind,
+                correlation_id=row.trace_id or uuid4(),
+                data=data,
+                created_at=func.clock_timestamp(),
+            )
+        )
+
+    def transition(
+        self, row: Workflow, state: str, now: datetime, error: str | None = None
+    ) -> None:
+        previous = row.state
+        check(WORKFLOW_EDGES, previous, state)
+        row.state = state
+        if state in TERMINAL:
+            row.finished_at = now
+            row.error_code = error
+        name = (
+            "cancellation_requested"
+            if state == "CANCELLING"
+            else "started"
+            if state == "RUNNING"
+            else state.lower()
+        )
+        self.event(row, "workflow." + name, previous=previous, state=state, error_code=error)
+
+    def change(
+        self,
+        row: Workflow,
+        node: NodeRow,
+        state: str,
+        now: datetime,
+        error: str | None = None,
+        attempt: UUID | None = None,
+    ) -> None:
+        previous = node.state
+        check(TASK_EDGES, previous, state)
+        counts = dict(row.counts)
+        counts[previous] -= 1
+        counts[state] = counts.get(state, 0) + 1
+        row.counts = counts
+        node.state = state
+        node.revision += 1
+        if state == "READY":
+            if node.remaining or row.state != "RUNNING":
+                raise conflict()
+            node.generation += 1
+            node.ready_at = now
+            self.ready.append(Ready(-node.priority, now, node.id, node.generation))
+        elif state == "RUNNING":
+            node.started_at = now
+        else:
+            node.finished_at = now
+            node.error_code = error
+        self.event(
+            row,
+            "task." + ("started" if state == "RUNNING" else state.lower()),
+            task_id=str(node.id),
+            node_key=node.node_key,
+            attempt_id=str(attempt) if attempt else None,
+            previous=previous,
+            state=state,
+            error_code=error,
+            agent_id=str(node.agent_id),
+        )
+
+    async def admit(self, key: str, etag: str, trace: UUID) -> tuple[Workflow, bool]:
+        row = await self.lock()
+        digest = hashlib.sha256(etag.encode()).hexdigest()
+        if row.start_key is not None:
+            if row.start_key != key or digest != row.start_digest:
+                raise ServiceError(
+                    409, "IDEMPOTENCY_CONFLICT", "This run has already been admitted."
+                )
+            return row, False
+        require_draft(row.state)
+        if etag != f'"{row.revision}"':
+            raise ServiceError(412, "STALE_REVISION", "Refresh the workflow.")
+        if row.collaboration:
+            raise conflict()
+        draft = Draft.model_validate(
+            dict(
+                name=row.name,
+                graph=row.definition,
+                limits=row.limits,
+                provider_mode=row.provider_mode,
+                failure_policy=row.failure_policy,
+            )
+        )
+        compiled = await compile_draft(self.space.registry, draft)
+        # Serialize admission of different workflows for the four-run local ceiling.
+        await self.db.execute(select(func.pg_advisory_xact_lock(192318074)))
+        active = await self.db.scalar(
+            select(func.count())
+            .select_from(Workflow)
+            .where(Workflow.state.in_(("QUEUED", "RUNNING", "CANCELLING")))
+        )
+        if active is not None and active >= 4:
+            raise ServiceError(429, "RUN_CAPACITY", "Local execution capacity reached.")
+        now = await clock(self.db)
+        row.queued_at = now
+        row.deadline = now + timedelta(seconds=draft.limits.timeout_seconds)
+        row.start_key = key
+        row.start_digest = digest
+        row.trace_id = trace
+        row.collaboration = Grant(
+            planner=compiled.coordinator,
+            members=compiled.members,
+            snapshot_id=compiled.snapshot,
+            limits=Bounds(seconds=draft.limits.timeout_seconds),
+            deadline=row.deadline,
+        ).model_dump(mode="json")
+        row.counts = {"PENDING": len(compiled.specs)}
+        self.event(row, "workflow.validated", nodes=len(compiled.specs))
+        self.transition(row, "QUEUED", now)
+        for spec in compiled.specs.values():
+            self.db.add(new_node(row, spec, len(compiled.graph.parents[spec.key])))
+        await self.db.flush()
+        for edge in draft.graph.edges:
+            self.db.add(
+                EdgeRow(
+                    workflow_id=row.id,
+                    parent_id=compiled.specs[edge.parent].id,
+                    child_id=compiled.specs[edge.child].id,
+                )
+            )
+        await self.db.flush()
+        return row, True
+
+    async def begin(self) -> tuple[int, datetime] | None:
+        row = await self.lock()
+        now = await clock(self.db)
+        if row.state != "QUEUED" or not row.deadline:
+            return None
+        if now >= row.deadline:
+            await self.stop(row, now, "DEADLINE_EXCEEDED")
+            return None
+        row.started_at = now
+        self.transition(row, "RUNNING", now)
+        for node in await self.db.scalars(
+            select(NodeRow)
+            .where(NodeRow.workflow_id == row.id, NodeRow.remaining == 0)
+            .order_by(NodeRow.id)
+        ):
+            self.change(row, node, "READY", now)
+        return Limits.model_validate(row.limits).concurrency, row.deadline
+
+    async def claim(self, item: Ready) -> Ticket:
+        row = await self.lock()
+        if (
+            row.state != "RUNNING"
+            or row.deadline is None
+            or row.counts.get("RUNNING", 0) >= Limits.model_validate(row.limits).concurrency
+        ):
+            raise conflict()
+        now = await clock(self.db)
+        if now >= row.deadline:
+            raise ServiceError(409, "DEADLINE_EXCEEDED", "Workflow expired.")
+        # Fence stale heap items even if the caller accidentally delivers one twice.
+        node = await self.db.scalar(
+            update(NodeRow)
+            .where(
+                NodeRow.workflow_id == row.id,
+                NodeRow.id == item.id,
+                NodeRow.state == "READY",
+                NodeRow.generation == item.generation,
+                NodeRow.remaining == 0,
+            )
+            .values(started_at=now)
+            .returning(NodeRow)
+        )
+        if not node:
+            raise conflict()
+        spec = Spec.model_validate(node.spec)
+        deadline = min(row.deadline, now + timedelta(seconds=spec.timeout))
+        t = Ticket(row.id, row.owner_id, spec, uuid4(), deadline, item.generation)
+        self.change(row, node, "RUNNING", now, attempt=t.attempt)
+        self.db.add(
+            Attempt(
+                id=t.attempt,
+                task_id=node.id,
+                generation=item.generation,
+                ordinal=1,
+                state="RUNNING",
+                started_at=now,
+                deadline=deadline,
+            )
+        )
+        return t
+
+    async def current(self, row: Workflow, t: Ticket) -> tuple[NodeRow, Attempt]:
+        node = await self.db.get(NodeRow, t.spec.id, with_for_update=True, populate_existing=True)
+        attempt = await self.db.get(
+            Attempt, t.attempt, with_for_update=True, populate_existing=True
+        )
+        if (
+            row.state != "RUNNING"
+            or not node
+            or not attempt
+            or node.state != "RUNNING"
+            or node.workflow_id != row.id
+            or attempt.task_id != node.id
+            or attempt.state != "RUNNING"
+            or node.generation != t.generation
+            or attempt.generation != t.generation
+            or attempt.deadline != t.deadline
+            or Spec.model_validate(node.spec) != t.spec
+        ):
+            raise conflict()
+        return node, attempt
+
+    async def prepare(self, t: Ticket) -> Invocation:
+        row = await self.lock()
+        await self.current(row, t)
+        return await Exchange(self.space, row, t).prepare()
+
+    async def children(self, row: Workflow, parent: UUID) -> list[NodeRow]:
+        return list(
+            await self.db.scalars(
+                select(NodeRow)
+                .join(EdgeRow, NodeRow.id == EdgeRow.child_id)
+                .where(
+                    EdgeRow.workflow_id == row.id,
+                    EdgeRow.parent_id == parent,
+                    NodeRow.state == "PENDING",
+                )
+                .order_by(NodeRow.id)
+                .with_for_update(of=NodeRow)
+            )
+        )
+
+    async def release(self, row: Workflow, node: NodeRow, now: datetime) -> None:
+        # Visit only this parent's outgoing edges. The winning attempt can settle
+        # once, hence each edge decrements the child's durable counter once.
+        for child in await self.children(row, node.id):
+            child.remaining -= 1
+            if child.remaining == 0:
+                self.change(row, child, "READY", now)
+
+    async def skip(self, row: Workflow, node: NodeRow, now: datetime) -> None:
+        blocked = deque([node.id])
+        while blocked:
+            for child in await self.children(row, blocked.popleft()):
+                self.change(row, child, "SKIPPED", now, "DEPENDENCY_FAILED")
+                blocked.append(child.id)
+
+    async def extend(self, row: Workflow, t: Ticket, plan: Plan) -> None:
+        grant = self.space.grant(row)
+        request = t.spec.task.input
+        if (
+            not isinstance(request, PlanInput)
+            or plan.expand != request.expand
+            or t.spec.agent != grant.planner
+            or t.spec.role != Role.PLANNER
+            or t.spec.depth != 0
+        ):
+            raise deny()
+        if not plan.expand:
+            return
+        if (
+            row.generated_count
+            or len(plan.expand) > grant.limits.max_tasks
+            or grant.limits.max_depth < 1
+        ):
+            raise conflict()
+        await self.current(row, t)
+        needs = analysis_needs()
+        picked = await self.space.registry.select(needs, members=grant.members)
+        if not picked:
+            raise deny()
+        agent = await self.space.participant(grant, picked.agent_id)
+        current = {
+            n.node_key: n
+            for n in await self.db.scalars(
+                select(NodeRow)
+                .where(NodeRow.workflow_id == row.id)
+                .order_by(NodeRow.id)
+                .with_for_update()
+            )
+        }
+        nodes, edges = addition(
+            Graph.model_validate(row.definition),
+            t.spec.key,
+            plan.expand,
+            agent.id,
+            {k for k, n in current.items() if n.state == "PENDING"},
+            row.generated_count,
+            1,
+        )
+        for n in nodes:
+            spec = Spec(
+                id=uuid5(t.spec.id, n.key),
+                agent=agent.id,
+                key=n.key,
+                role=Role.ANALYSIS,
+                priority=n.priority,
+                depth=1,
+                timeout=agent.config.timeout_seconds,
+                task=Task(requirements=needs, input=analysis(n, grant.snapshot_id)),
+            )
+            child = new_node(row, spec, 0)
+            current[n.key] = child
+            self.db.add(child)
+        await self.db.flush()
+        for edge in edges:
+            dest = current[edge.child]
+            dest.remaining += 1
+            self.db.add(
+                EdgeRow(workflow_id=row.id, parent_id=current[edge.parent].id, child_id=dest.id)
+            )
+        row.generated_count += len(nodes)
+        row.counts = {**row.counts, "PENDING": row.counts.get("PENDING", 0) + len(nodes)}
+        self.event(
+            row,
+            "graph.expanded",
+            task_id=str(t.spec.id),
+            added=[n.key for n in nodes],
+            edges=len(edges),
+        )
+
+    def close(self, attempt: Attempt, state: str, now: datetime, error: str | None) -> None:
+        check(ATTEMPT_EDGES, attempt.state, state)
+        attempt.state = state
+        attempt.error_code = error
+        attempt.revision += 1
+        attempt.finished_at = now
+
+    async def abort_nodes(
+        self, row: Workflow, now: datetime, reason: str, *, waiting_only: bool = False
+    ) -> None:
+        states = ("PENDING", "READY") if waiting_only else ("PENDING", "READY", "RUNNING")
+        nodes = await self.db.scalars(
+            select(NodeRow)
+            .where(NodeRow.workflow_id == row.id, NodeRow.state.in_(states))
+            .order_by(NodeRow.id)
+            .with_for_update()
+        )
+        for node in nodes:
+            identifier = None
+            if node.state == "RUNNING":
+                attempt = (
+                    await self.db.scalars(
+                        select(Attempt)
+                        .where(Attempt.task_id == node.id, Attempt.state == "RUNNING")
+                        .with_for_update()
+                    )
+                ).one()
+                self.close(attempt, "CANCELLED", now, reason)
+                identifier = attempt.id
+            self.change(row, node, "CANCELLED", now, reason, identifier)
+
+    async def stop(self, row: Workflow, now: datetime, reason: str) -> None:
+        if row.state in TERMINAL:
+            return
+        cancelling = row.state == "CANCELLING"
+        reason = "OWNER_CANCELLED" if cancelling else reason
+        await self.abort_nodes(row, now, reason)
+        self.transition(row, "CANCELLED" if cancelling else "FAILED", now, reason)
+
+    async def cancel(self, trace: UUID) -> Workflow:
+        row = await self.lock()
+        if row.state in ("CANCELLING", "CANCELLED"):
+            return row
+        now = await clock(self.db)
+        row.trace_id = row.trace_id or trace
+        self.transition(row, "CANCELLING", now)
+        row.cancel_requested_at = now
+        await self.abort_nodes(row, now, "OWNER_CANCELLED", waiting_only=True)
+        return row
+
+    async def settle(
+        self, t: Ticket, inv: Invocation | None, output: Output | None, error: str | None
+    ) -> None:
+        row = await self.lock()
+        node, attempt = await self.current(row, t)
+        now = await clock(self.db)
+        if row.deadline is None or now >= row.deadline:
+            await self.stop(row, now, "DEADLINE_EXCEEDED")
+            return
+        if now >= t.deadline:
+            error = "TASK_TIMEOUT"
+        if not error and output is not None and inv and inv.ticket == t:
+            if isinstance(output, Plan):
+                await self.extend(row, t, output)
+            exchange = Exchange(self.space, row, t)
+            result = await exchange.publish(inv, output)
+            now = await clock(self.db)
+            if now >= t.deadline:
+                # Roll the patch and receipts back. A fresh transaction resolves
+                # workflow expiry before marking the task timed out.
+                raise ServiceError(409, "TASK_TIMEOUT", "Completion missed its deadline.")
+            node.result = result.model_dump(mode="json")
+            node.result_digest = hashlib.sha256(canonical(result)).hexdigest()
+            node.winner_id = attempt.id
+            if isinstance(output, Report):
+                row.result = output.model_dump(mode="json")
+            self.close(attempt, "SUCCEEDED", now, None)
+            self.change(row, node, "SUCCEEDED", now, attempt=t.attempt)
+            await self.release(row, node, now)
+        else:
+            error = error or "INVALID_RESULT"
+            if inv and error != "TASK_TIMEOUT":
+                try:
+                    await Exchange(self.space, row, t).send(
+                        "agent.failure", Failure(code="AGENT_FAILURE"), inv.last
+                    )
+                except ServiceError:
+                    row = await self.lock()
+            self.close(attempt, "TIMED_OUT" if error == "TASK_TIMEOUT" else "FAILED", now, error)
+            self.change(row, node, "FAILED", now, error, t.attempt)
+            await self.skip(row, node, now)
+            if row.failure_policy == "fail_fast":
+                await self.stop(row, now, error)
+                return
+        if not any(row.counts.get(k) for k in ("PENDING", "READY", "RUNNING")):
+            if row.counts.get("FAILED"):
+                self.transition(row, "FAILED", now, "TASK_FAILED")
+            else:
+                self.transition(row, "COMPLETED", now)

@@ -12,7 +12,7 @@ from inferencegrid.inference.provider import (
     ProviderError,
     infer,
 )
-from inferencegrid.protocols.agents import Envelope, canonical
+from inferencegrid.protocols.agents import Envelope, canonical, decode
 from pydantic import ValidationError
 
 
@@ -30,7 +30,16 @@ def test_wire_roundtrip_and_rejection() -> None:
         causation_id=None,
         payload=Needs(required=(Skill.PLAN,)),
     )
-    assert Envelope.model_validate_json(canonical(envelope)) == envelope
+    wire = canonical(envelope)
+    assert decode(wire) == envelope
+    for malformed in (
+        b"{" + b'"task_id":null,' + wire[1:],
+        wire.replace(b'"protocol_version":"1.0",', b""),
+        b" " * 65536 + wire,
+        wire.replace(b'"required":', b'"unknown":[[[[[[[[]]]]]]]],"required":'),
+    ):
+        with pytest.raises(ValueError):
+            decode(malformed)
     for error in (
         {"protocol_version": "2.0"},
         {"payload": {"function": "untrusted"}},
@@ -60,3 +69,14 @@ async def test_provider_is_explicit_and_bounded() -> None:
 
     with pytest.raises(ProviderError, match="PROVIDER_TIMEOUT"):
         await infer(Slow(), request)
+
+    class Broken(FixtureAdapter):
+        async def generate(self, request: InferenceRequest) -> InferenceResponse:
+            raise RuntimeError(request.text)
+
+    with pytest.raises(ProviderError, match=r"^PROVIDER_FAILURE$"):
+        await infer(Broken(), request)
+    adapter = FixtureAdapter()
+    adapter.capabilities = frozenset()
+    with pytest.raises(ProviderError, match="UNSUPPORTED_CAPABILITY"):
+        await infer(adapter, request)

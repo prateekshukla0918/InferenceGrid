@@ -23,6 +23,7 @@ from inferencegrid.protocols.agents import (
     Envelope,
     Failure,
     Plan,
+    Report,
     Result,
     SynthesisInput,
     Verification,
@@ -197,6 +198,22 @@ def validate_route(
                 sender.role == Role.VERIFIER and payload.patch != parent.payload
             ):
                 raise invalid()
+            # Only a report derived from the two assigned context entries can be published.
+            if isinstance(payload.patch, Report):
+                proposal = chain[0].payload
+                if not isinstance(proposal, Delegation) or not isinstance(
+                    proposal.task.input, SynthesisInput
+                ):
+                    raise deny()
+                inputs = proposal.task.input
+                source = Entry.model_validate(row.context[str(inputs.analysis_id)]).value
+                review = Entry.model_validate(row.context[str(inputs.verification_id)]).value
+                if (
+                    not isinstance(source, Analysis)
+                    or not isinstance(review, Verification)
+                    or payload.patch != Report.consolidate(source, review)
+                ):
+                    raise deny()
         case Result():
             if (
                 not isinstance(parent.payload, ContextUpdate)

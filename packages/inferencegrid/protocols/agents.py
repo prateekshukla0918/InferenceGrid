@@ -20,6 +20,7 @@ class Source(Contract):
 
 class PlanInput(Source):
     question: Text
+    goal: Literal["analysis", "verification", "report"] = "report"
 
 
 class AnalysisInput(Source):
@@ -45,10 +46,16 @@ class Task(Contract):
 class Plan(Contract):
     steps: tuple[Skill, ...] = Field(min_length=1, max_length=3)
 
+    @model_validator(mode="after")
+    def bounded(self) -> Self:
+        if self.steps != (Skill.ANALYZE, Skill.VERIFY, Skill.REPORT)[: len(self.steps)]:
+            raise ValueError("Unsupported or recursive review")
+        return self
+
 
 class Evidence(Source):
     workflow_id: UUID
-    path: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]+[.][A-Za-z0-9]+$")]
+    path: Annotated[str, Field(max_length=128, pattern=r"^[A-Za-z0-9_-]+[.][A-Za-z0-9]+$")]
     file_digest: Digest
     start_line: int = Field(ge=1, le=4096, strict=True)
     end_line: int = Field(ge=1, le=4096, strict=True)
@@ -93,6 +100,19 @@ class Report(Source):
     verified: tuple[Finding, ...] = Field(max_length=12)
     unresolved: tuple[Finding, ...] = Field(max_length=12)
     mode: Literal["deterministic-rules"] = "deterministic-rules"
+
+    @classmethod
+    def consolidate(cls, source: Analysis, review: Verification) -> Self:
+        decisions = {d.finding_id: d.status for d in review.decisions}
+        if len(decisions) != len(review.decisions) or set(decisions) != {
+            f.id for f in source.findings
+        }:
+            raise ValueError("Incomplete review")
+        return cls(
+            snapshot_id=review.snapshot_id,
+            verified=tuple(f for f in source.findings if decisions[f.id] == "verified"),
+            unresolved=tuple(f for f in source.findings if decisions[f.id] != "verified"),
+        )
 
 
 type Output = Plan | Analysis | Verification | Report
@@ -249,3 +269,35 @@ class Envelope(Contract):
         if len(canonical(self)) > 65536:
             raise ValueError("Envelope exceeds 64 KiB")
         return self
+
+
+def decode(data: bytes) -> Envelope:
+    """Validate wire data before it can reach an authenticated transport."""
+    if len(data) > 65536:
+        raise ValueError("Envelope exceeds 64 KiB")
+
+    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("Duplicate field")
+        return obj
+
+    def bounded(value: object, depth: int = 0) -> None:
+        if isinstance(value, (dict, list)):
+            if depth >= 8:
+                raise ValueError("Too many nested containers")
+            for child in value.values() if isinstance(value, dict) else value:
+                bounded(child, depth + 1)
+
+    try:
+        raw = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+    except RecursionError:
+        raise ValueError("Too many nested containers") from None
+    if (
+        not isinstance(raw, dict)
+        or raw.get("protocol_version") != "1.0"
+        or not set(Envelope.model_fields) <= raw.keys()
+    ):
+        raise ValueError("Incomplete or unsupported envelope")
+    bounded(raw)
+    return Envelope.model_validate_json(data, strict=True)

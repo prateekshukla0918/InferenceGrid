@@ -16,6 +16,7 @@ from . import (
     agents,
     auth,
     collaboration,
+    dashboard,
     execution,
     health,
     recovery,
@@ -78,6 +79,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(agents.router, prefix="/api/v1")
     app.include_router(collaboration.router, prefix="/api/v1")
     app.include_router(execution.router, prefix="/api/v1")
+    app.include_router(dashboard.router, prefix="/api/v1")
     app.include_router(recovery.router, prefix="/api/v1")
     app.include_router(workflows.router, prefix="/api/v1")
     if settings.execution_backend == "distributed":

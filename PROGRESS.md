@@ -1,5 +1,11 @@
 # InferenceGrid progress
 
+## Phase 7 · Interactive dashboard
+
+Started at synchronized `8ccc147` with the repository-local Git identity intact.
+
+1. **Dashboard API** — Added owner-scoped totals, seven days of workflow starts, a count of reclaimed deliveries for operators, and a bounded WebSocket feed over the existing event history. Loopback integration tests exercise real connections, cursor replay, origin rejection, ownership, logout revocation and anonymous denial. All 42 unit and 120 integration tests, schema checks, static checks and the locked dependency audit passed. Next, connect the dashboard, workflow studio and execution monitor.
+
 ## Phase 6 · Fault tolerance and workflow recovery
 
 Started at synchronized `cc1b722` after checking the [Phase 5 hosted run](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52887287930) and rerunning all 148 baseline tests. The repository-local Git identity is unchanged.

@@ -26,7 +26,7 @@ from inferencegrid.orchestration.exchange import Ticket
 from inferencegrid.orchestration.execution import conflict
 from inferencegrid.persistence.models import DispatchOutbox as Outbox
 from inferencegrid.persistence.models import ExecutionAttempt as Attempt
-from inferencegrid.persistence.models import Worker
+from inferencegrid.persistence.models import ExecutionEvent, Worker, Workflow
 from pydantic import BaseModel
 from redis.exceptions import RedisError
 from sqlalchemy import func, select
@@ -207,7 +207,18 @@ async def metrics(owner: Owner, db: Database, services: Services) -> dict[str, i
         .join(Worker)
         .where(Worker.pool == pool, Attempt.state == "LOST")
     )
+    reclaimed = await db.scalar(
+        select(func.count())
+        .select_from(ExecutionEvent)
+        .join(Workflow)
+        .where(
+            Workflow.dispatch_pool == pool,
+            ExecutionEvent.kind == "lease.acquired",
+            ExecutionEvent.data["reclaimed"].as_boolean().is_(True),
+        )
+    )
     return {
+        "reclaimed_deliveries": reclaimed or 0,
         **health,
         "registered": len(fleet),
         "available": states["AVAILABLE"],

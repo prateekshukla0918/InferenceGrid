@@ -20,6 +20,7 @@ dependencies = [
     "redis>=6.4,<9",
     "sqlalchemy[asyncio]>=2.0.40,<2.1",
     "uvicorn>=0.34,<1",
+    "websockets>=15,<18",
 ]
 
 [dependency-groups]

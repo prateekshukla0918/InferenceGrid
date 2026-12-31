@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Protocol, cast
 from uuid import UUID
 
@@ -25,6 +25,7 @@ class Resources:
     throttle: Throttle
     supervisor: Backend
     inference: Engine
+    streams: dict[UUID, int] = field(default_factory=dict)
 
     @property
     def pool(self) -> str | None:

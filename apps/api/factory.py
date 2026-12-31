@@ -9,6 +9,7 @@ from inferencegrid.inference.engine import Engine
 from inferencegrid.observability.logging import configure
 from inferencegrid.orchestration.runner import Supervisor
 from inferencegrid.persistence.database import make_engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from . import (
@@ -17,6 +18,7 @@ from . import (
     collaboration,
     execution,
     health,
+    recovery,
     workers,
     workflows,
 )
@@ -38,6 +40,11 @@ def create_app(settings: Settings) -> FastAPI:
             if settings.execution_backend == "distributed"
             else Supervisor(sessions, settings.local_slots, inference=inference)
         )
+        if isinstance(supervisor, Supervisor):
+            try:
+                await supervisor.recover()
+            except (SQLAlchemyError, OSError):
+                supervisor.request_recovery()
         app.state.resources = Resources(
             settings,
             sessions,
@@ -71,6 +78,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(agents.router, prefix="/api/v1")
     app.include_router(collaboration.router, prefix="/api/v1")
     app.include_router(execution.router, prefix="/api/v1")
+    app.include_router(recovery.router, prefix="/api/v1")
     app.include_router(workflows.router, prefix="/api/v1")
     if settings.execution_backend == "distributed":
         app.include_router(workers.internal, prefix="/api/v1")

@@ -5,6 +5,7 @@
 Started at synchronized `cc1b722` after checking the [Phase 5 hosted run](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52887287930) and rerunning all 148 baseline tests. The repository-local Git identity is unchanged.
 
 1. **Durable retries** — Added migration `0007`, an admission-time retry policy, per-generation agent receipts, persistent schedules and classified attempt outcomes. The local heap and distributed sweep both promote due tasks through the existing READY transition. The first 26 focused tests passed, including two worker dispatches for one retried task, single join release and conservative inference accounting. Next, restore active checkpoints on startup and expose terminal failures.
+2. **Checkpoint recovery and dead letters** — `0c15547` passed [hosted CI](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52890182316). Added startup reconciliation, owner-scoped failure history, a separate redelivery draft for exhausted transient work and operator metrics. Both databases reached `0007` with no drift. All 42 unit and 115 integration tests passed, including recovery with reserved tokens, cancellation during backoff, concurrent promotion, Redis stream loss and owner isolation. Next, interrupt a live API process and verify the worker lease across the restart.
 
 ## Phase 5 · Intelligent inference
 

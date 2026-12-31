@@ -149,19 +149,7 @@ class Execution:
             node.ready_at = now
             node.started_at = node.finished_at = node.error_code = None
             if self.pool:
-                # The READY transition and its logical dispatch share this commit.
-                self.db.add(
-                    DispatchOutbox(
-                        id=uuid4(),
-                        pool=self.pool,
-                        workflow_id=row.id,
-                        task_id=node.id,
-                        generation=node.generation,
-                        priority=node.priority,
-                        created_at=now,
-                        available_at=now,
-                    )
-                )
+                self.dispatch(row, node, now)
             self.ready.append(Ready(-node.priority, now, node.id, node.generation))
         elif state == "RUNNING":
             node.started_at = now
@@ -185,6 +173,21 @@ class Execution:
             state=state,
             error_code=error,
             agent_id=str(node.agent_id),
+        )
+
+    def dispatch(self, row: Workflow, node: NodeRow, now: datetime) -> None:
+        assert self.pool and node.state == "READY" and row.state == "RUNNING"
+        self.db.add(
+            DispatchOutbox(
+                id=uuid4(),
+                pool=self.pool,
+                workflow_id=row.id,
+                task_id=node.id,
+                generation=node.generation,
+                priority=node.priority,
+                created_at=now,
+                available_at=now,
+            )
         )
 
     async def admit(
@@ -650,6 +653,17 @@ class Execution:
     async def fail(
         self, row: Workflow, node: NodeRow, attempt: Attempt, now: datetime, state: str, error: str
     ) -> None:
+        # A worker or supervisor may disappear after a definitive rejection
+        # was recorded, but before it reported failure. Honor that decision.
+        if state == "LOST" and row.use_inference:
+            recorded = await self.db.scalar(
+                select(InferenceCall.error_code)
+                .where(InferenceCall.attempt_id == attempt.id)
+                .order_by(InferenceCall.try_no.desc())
+                .limit(1)
+            )
+            if recorded and recorded not in ("PROVIDER_UNAVAILABLE", "INFERENCE_BUSY"):
+                error = recorded
         await self.close(row, attempt, state, now, error)
         assert row.deadline
         policy = RetryPolicy.model_validate(row.retry_policy)
@@ -669,6 +683,15 @@ class Execution:
             failure_class=attempt.failure_class,
             error_code=error,
         )
+        if state == "LOST" and attempt.worker_id:
+            self.event(
+                row,
+                "lease.expired",
+                **facts,
+                worker_id=str(attempt.worker_id),
+                dispatch_id=str(attempt.dispatch_id),
+                reassigned=due is not None,
+            )
         if due is not None:
             node.retry_at = due
             self.change(row, node, "RETRY_WAIT", now, error, attempt.id)

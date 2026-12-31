@@ -9,18 +9,20 @@ from uuid import UUID
 
 from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from inferencegrid.agents.builtins import instantiate
 from inferencegrid.errors import ServiceError
 from inferencegrid.inference.engine import Engine
-from inferencegrid.persistence.models import WorkflowTask
+from inferencegrid.persistence.models import Workflow, WorkflowTask
 from inferencegrid.protocols.agents import Output
 
 from .exchange import Invocation, Ticket
 from .execution import Execution, clock
 from .graph import Ready, ReadyQueue
 from .lifecycle import TERMINAL
+from .recovery import ACTIVE, restore
 
 type Outcome = tuple[list[Ready], bool, datetime | None]
 type Hook = Callable[[Ticket], Awaitable[None]]
@@ -48,6 +50,45 @@ class Supervisor:
         self.active = 0
         self.peak = 0
         self.scheduling_seconds = 0.0
+        self.stopping = False
+        self.rescan: asyncio.Task[None] | None = None
+        self.pending_scan = False
+
+    async def recover(self) -> None:
+        """Only one local supervisor owns the in-process attempts."""
+        async with self.sessions() as db:
+            runs = (
+                await db.execute(
+                    select(Workflow.owner_id, Workflow.id).where(
+                        Workflow.state.in_(ACTIVE), Workflow.dispatch_pool.is_(None)
+                    )
+                )
+            ).all()
+        for owner, workflow in runs:
+            async with self.sessions.begin() as db:
+                store = Execution(db, owner, workflow)
+                row = await store.lock()
+                if workflow in self.jobs or self.stopping:
+                    continue
+                await restore(store, row, await clock(db))
+            if row.state == "RUNNING" and not self.stopping:
+                self.launch(owner, workflow)
+
+    def request_recovery(self) -> None:
+        self.pending_scan = True
+        if not self.stopping and (not self.rescan or self.rescan.done()):
+            self.rescan = asyncio.create_task(self.resume())
+
+    async def resume(self) -> None:
+        # Keep liveness available through a database interruption.
+        while not self.stopping:
+            try:
+                self.pending_scan = False
+                await self.recover()
+                if not self.pending_scan:
+                    return
+            except (SQLAlchemyError, OSError):
+                await asyncio.sleep(1)
 
     def launch(self, owner: UUID, workflow: UUID, *, cancel: bool = False) -> asyncio.Task[None]:
         if workflow not in self.jobs:
@@ -61,12 +102,17 @@ class Supervisor:
         return self.jobs[workflow]
 
     async def shutdown(self) -> None:
+        self.stopping = True
+        if self.rescan:
+            self.rescan.cancel()
+            await asyncio.gather(self.rescan, return_exceptions=True)
         for signal in self.signals.values():
             signal.set()
         await asyncio.gather(*tuple(self.jobs.values()), return_exceptions=True)
 
     async def supervise(self, owner: UUID, workflow: UUID, signal: asyncio.Event) -> None:
         reason = "LOCAL_INTERRUPTION"
+        disconnected = False
         driver = asyncio.create_task(self.drive(owner, workflow))
         cancelled = asyncio.create_task(signal.wait())
         try:
@@ -75,6 +121,8 @@ class Supervisor:
                 await driver
         except TimeoutError:
             reason = "DEADLINE_EXCEEDED"
+        except (SQLAlchemyError, OSError):
+            disconnected = True
         except ServiceError as exc:
             reason = exc.code
         except Exception:
@@ -87,11 +135,14 @@ class Supervisor:
                     job.cancel()
             await asyncio.gather(driver, cancelled, return_exceptions=True)
             try:
-                async with self.sessions.begin() as db:
-                    store = Execution(db, owner, workflow)
-                    row = await store.lock()
-                    if row.state not in TERMINAL:
-                        await store.stop(row, await clock(db), reason)
+                if not (disconnected or self.stopping):
+                    async with self.sessions.begin() as db:
+                        store = Execution(db, owner, workflow)
+                        row = await store.lock()
+                        if row.state not in TERMINAL:
+                            await store.stop(row, await clock(db), reason)
+            except (SQLAlchemyError, OSError):
+                disconnected = True
             except Exception:
                 logging.getLogger("inferencegrid.scheduler").error(
                     "Run %s requires inspection", workflow
@@ -99,6 +150,8 @@ class Supervisor:
             finally:
                 self.signals.pop(workflow, None)
                 self.jobs.pop(workflow, None)
+                if disconnected:
+                    self.request_recovery()
 
     async def drive(self, owner: UUID, workflow: UUID) -> None:
         queue = ReadyQueue()
@@ -200,6 +253,8 @@ class Supervisor:
                     self.active -= 1
         except TimeoutError:
             error = "TASK_TIMEOUT"
+        except SQLAlchemyError:
+            raise
         except ConnectionError:
             error = "NETWORK_FAILURE"
         except ValidationError:

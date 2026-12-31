@@ -94,6 +94,7 @@ class TaskView(BaseModel):
     remaining: int
     dependencies: list[UUID]
     attempts: int
+    retry_at: datetime | None
     ready_at: datetime | None
     started_at: datetime | None
     finished_at: datetime | None
@@ -150,6 +151,7 @@ async def views(
             remaining=n.remaining,
             dependencies=parents[n.id],
             attempts=counts.get(n.id, 0),
+            retry_at=n.retry_at,
             ready_at=n.ready_at,
             started_at=n.started_at,
             finished_at=n.finished_at,
@@ -182,6 +184,8 @@ class AttemptView(BaseModel):
     id: UUID
     task_id: UUID
     ordinal: int
+    failure_class: str | None
+    stop_reason: str | None
     worker_id: UUID | None
     dispatch_id: UUID | None
     stream_id: str | None

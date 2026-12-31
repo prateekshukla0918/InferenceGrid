@@ -8,6 +8,7 @@ from sqlalchemy import func, select, update
 
 from inferencegrid.config import ClusterSettings
 from inferencegrid.orchestration.execution import Execution, clock
+from inferencegrid.orchestration.recovery import ACTIVE, restore
 from inferencegrid.persistence.models import ExecutionAttempt as Attempt
 from inferencegrid.persistence.models import (
     Worker,
@@ -19,7 +20,7 @@ from .relay import Relay, Sessions, coordinate, cutoff
 from .streams import Streams
 
 
-async def sweep(cfg: ClusterSettings, sessions: Sessions) -> None:
+async def sweep(cfg: ClusterSettings, sessions: Sessions, *, recovering: bool = False) -> None:
     async with sessions.begin() as db:
         await coordinate(db)
         now = await clock(db)
@@ -36,7 +37,7 @@ async def sweep(cfg: ClusterSettings, sessions: Sessions) -> None:
             await db.execute(
                 select(Workflow.owner_id, Workflow.id).where(
                     Workflow.dispatch_pool == cfg.pool,
-                    Workflow.state.in_(("QUEUED", "RUNNING", "CANCELLING")),
+                    Workflow.state.in_(ACTIVE),
                 )
             )
         ).all()
@@ -46,6 +47,9 @@ async def sweep(cfg: ClusterSettings, sessions: Sessions) -> None:
             store = Execution(db, owner, workflow, cfg.pool)
             row = await store.lock()
             now = await clock(db)
+            if recovering:
+                await restore(store, row, now)
+                now = await clock(db)
             if row.state == "QUEUED":
                 await store.begin()
             elif row.state == "CANCELLING" or (row.deadline and now >= row.deadline):
@@ -76,17 +80,6 @@ async def sweep(cfg: ClusterSettings, sessions: Sessions) -> None:
                         .where(Attempt.task_id == node.id, Attempt.state == "LOST")
                     )
                     reissue = (losses or 0) < cfg.reassignments
-                    store.event(
-                        row,
-                        "lease.expired",
-                        task_id=str(node.id),
-                        attempt_id=str(attempt.id),
-                        worker_id=str(attempt.worker_id),
-                        dispatch_id=str(attempt.dispatch_id),
-                        generation=node.generation,
-                        reassigned=reissue
-                        and node.generation < row.retry_policy.get("max_attempts", 3),
-                    )
                     await store.fail(
                         row,
                         node,
@@ -107,6 +100,7 @@ class DistributedBackend:
         self.wake = asyncio.Event()
         self.publish = asyncio.Event()
         self.stopping = False
+        self.recovering = True
         self.jobs = [asyncio.create_task(self.loop(publishing=mode)) for mode in (False, True)]
 
     def launch(self, owner: UUID, workflow: UUID, *, cancel: bool = False) -> None:
@@ -118,10 +112,11 @@ class DistributedBackend:
             signal.clear()
             try:
                 if publishing:
-                    if await self.relay.once():
+                    if not self.recovering and await self.relay.once():
                         continue
                 else:
-                    await sweep(self.config, self.sessions)
+                    await sweep(self.config, self.sessions, recovering=self.recovering)
+                    self.recovering = False
                     self.publish.set()
             except Exception as exc:
                 logging.getLogger("inferencegrid.http").error(

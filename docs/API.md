@@ -2,13 +2,13 @@
 
 ## Implemented accounts and drafts
 
-The implementation sections describe the running API through Phase 7. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
+The implementation sections describe the running API through Phase 7. Paths are relative to `/api/v1`. Outside production, generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
 
 | Method and path | Request and authorization | Response |
 | --- | --- | --- |
 | GET `/health/live` | Public | 200 `{status:"live"}` independent of PostgreSQL |
 | GET `/health/ready` | Public | 200 `{status:"ready"}` after the database revision check and, in distributed mode, Redis PING. Otherwise 503. |
-| POST `/auth/register` | Trusted Origin and `{email,password}` | 201 `User`, 409 duplicate |
+| POST `/auth/register` | Trusted Origin and `{email,password}` | 201 `User`, 409 duplicate, 403 when production signup is closed |
 | POST `/auth/login` | Trusted Origin and `{email,password}` | 200 session view and `ig_session` cookie, 401 on bad credentials |
 | GET `/auth/me` | Valid cookie | 200 session view including CSRF token and expiry |
 | POST `/auth/logout` | Cookie, Origin and CSRF token when signed in | 204 and revoke all sessions. Missing cookie also returns 204. Invalid supplied credentials return 401. |
@@ -145,6 +145,8 @@ Invalid credentials return 403, malformed bodies or missing headers 422, and tra
 | GET `/metrics/recovery` | Operator. Cumulative retry starts, average wait in ms, dead letters, distinct recovered workflows, recovery count, average reconciliation time in ms and attempt counts by failure class. Empty averages are null. |
 
 Redelivery copies the authored graph and limits into a new workflow. Review the entire draft before using the ordinary start endpoint. That explicit start runs the whole graph with a fresh allowance. No endpoint reopens a terminal run or modifies its accepted results. The [lifecycle](WORKFLOW_LIFECYCLE.md) defines the recovery events and timing.
+
+Production signup requires explicit opt-in. Draft creation and redelivery share a 12-attempt per-owner minute window. Session reads consume the regular owner allowance. The API returns 408 on a body read exceeding ten seconds. See [production boundaries](SECURITY.md).
 
 ## Implemented dashboard reads
 

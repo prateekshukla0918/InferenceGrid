@@ -1,6 +1,6 @@
 # Development roadmap
 
-Phases 0–7 cover architecture, the authenticated backend, agent collaboration, DAG execution, [distributed workers](docs/DISTRIBUTED_EXECUTION.md), [local inference](docs/INFERENCE.md), [workflow recovery](docs/WORKFLOW_LIFECYCLE.md) and the [interactive dashboard](apps/web/README.md). See [verification and delivery status](PROGRESS.md) for publication and CI results. Phases 8–9 remain planned. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
+Phases 0–7 cover architecture, the authenticated backend, agent collaboration, DAG execution, [distributed workers](docs/DISTRIBUTED_EXECUTION.md), [local inference](docs/INFERENCE.md), [workflow recovery](docs/WORKFLOW_LIFECYCLE.md) and the [interactive dashboard](apps/web/README.md). See [verification and delivery status](PROGRESS.md) for publication and CI results. Phase 8 verified the existing fixture workflow under the [focused hardening scope](docs/SECURITY.md). Phase 9 remains planned. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
 
 ## Phase 0 · Architecture and project initialization
 
@@ -75,6 +75,8 @@ Phases 0–7 cover architecture, the authenticated backend, agent collaboration,
 - **Exit** — Complete a browser walkthrough of success, cancellation and recovery using controlled data.
 
 ## Phase 8 · Security, testing and benchmarking
+
+The original plan below includes a broader role set and experiments. The delivered phase retained the existing four roles and controlled inputs, with one comparable end-to-end benchmark. See the [measurements](docs/BENCHMARKS.md).
 
 - **Objective** — Validate the integrated flagship workflow and measure its limits. Owns FR-18.
 - **Dependencies** — Phases 1–7 and approved immutable repository fixtures.

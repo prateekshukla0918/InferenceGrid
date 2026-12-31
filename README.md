@@ -4,7 +4,7 @@
 
 InferenceGrid coordinates specialized agents through typed messages, a PostgreSQL registry and a versioned workspace. A local example reads two approved fixture files, checks each claim against the source and produces a report.
 
-**Phase 7 · Interactive dashboard.** Build a graph in Workflow Studio, watch a distributed run, inspect retries and compare claims with their evidence. The dashboard uses the existing scheduler, Redis workers and [local Ollama or deterministic agents](docs/INFERENCE.md). See the [restart demonstration](docs/DEMO_WORKFLOW.md) and [verification record](PROGRESS.md).
+**Phase 8 · Security and performance hardening.** Review the [deployment gates](docs/SECURITY.md) and [local benchmark](docs/BENCHMARKS.md). Build a graph in Workflow Studio, watch a distributed run, inspect retries and compare claims with their evidence. The dashboard uses the existing scheduler, Redis workers and [local Ollama or deterministic agents](docs/INFERENCE.md). See the [restart demonstration](docs/DEMO_WORKFLOW.md) and [verification record](PROGRESS.md).
 
 ## Run locally
 
@@ -98,7 +98,7 @@ The command creates a synthetic owner, four built-in definitions and one draft i
 
 The application reads `IG_ENV` from the process to choose development (`.env`), test (`.env.test`) or production (process only). Process values override files. For manual setup use `.env.example` as a field list. Supply `IG_DATABASE_URL` with driver `postgresql+psycopg` and an independent `IG_SESSION_SECRET` of at least 32 characters per environment. Generate each privately using `python3.12 -c 'import secrets; print(secrets.token_urlsafe(48))'`. Use `inferencegrid_test` exclusively for tests. Do not export a development URL when testing.
 
-Default bind address is `127.0.0.1:8000`. Match `IG_ALLOWED_ORIGINS` (JSON array) to the server origin if changing `IG_BIND_HOST` or `IG_PORT`. Production requires HTTPS origins, external secrets and TLS termination. The local profile has not been approved for public deployment.
+Default bind address is `127.0.0.1:8000`. Keep the API on loopback. Match `IG_ALLOWED_ORIGINS` (JSON array) to the browser origin. Production requires HTTPS origins, external secrets and TLS termination. The local profile has not been approved for public deployment.
 
 ### Verify the backend
 

@@ -1,5 +1,18 @@
 # Benchmark protocol
 
+## Phase 8 · Focused verification
+
+At `5f328f0` the existing Phase 5 harness ran once on the Apple M3 with 8 GiB RAM, Python 3.12.16 and Ollama 0.40.22. The [local inference setup](INFERENCE.md), Qwen2.5 0.5B Q4_K_M digest, two workers, fixture, excluded warmup, three fresh-owner pairs and 300-second cache matched Phase 5. Run from a synced environment with `IG_ENV=test IG_OLLAMA_PORT=11435 /usr/bin/time -l .venv/bin/python scripts/inference_benchmark.py`. See the sanitized sample record in `docs/measurements/phase8.json`.
+
+| Six-task review | Queue to completion, ms | Median, ms | Tasks/s at median | Median summed provider time, ms |
+| --- | --- | ---: | ---: | ---: |
+| Uncached | 844.289, 778.452, 782.283 | 782.283 | 7.67 | 358 |
+| Cached | 483.025, 519.313, 461.269 | 483.025 | 12.42 | 0 |
+
+Each miss charged 149 tokens. All nine repeat calls hit cache and charged zero. Within each pair the harness checked matching unresolved findings and both expected declarations. Median elapsed time fell 38.3% on cache hits. Throughput divides six accepted tasks by median workflow seconds. The provider column sums three call latencies per review before taking the median. Phase 5 medians were 771.092 and 503.001 ms. Small differences across sessions do not establish a trend. This harness excludes dashboard polling and cannot measure the socket query change.
+
+Ollama reported 456,361,245 loaded model bytes. The benchmark command reported maximum RSS of 143,769,600 bytes, 3.86 user CPU seconds and 0.39 system seconds over 7.93 seconds including setup and warmup. These scopes do not measure combined host peak memory. Cache hits avoid provider work while scheduling and verification still run. No production capacity or tail-latency conclusion follows from three pairs.
+
 ## Phase 5 · Ollama response cache
 
 The [reproduction steps](INFERENCE.md) run `scripts/inference_benchmark.py` against the bundled fixture. The raw measurements in `docs/measurements/phase5.json` came from runtime commit `31882c4` on an Apple M3 with 8 GiB RAM, macOS 27.2.1, Python 3.12.16 and Ollama 0.40.22. Ollama reported 456,361,245 bytes for the loaded Qwen2.5 0.5B Q4_K_M model via `/api/ps`. This figure excludes other processes and does not measure peak resident memory.

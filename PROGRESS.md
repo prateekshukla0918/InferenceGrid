@@ -1,5 +1,17 @@
 # InferenceGrid progress
 
+## Phase 8 · Security and performance hardening
+
+Started at synchronized `1f053f1`. The existing four-role fixture review remained the workload. No external ingestion or deployment was added.
+
+1. **Control plane** — `3162c12` tightened production configuration, closed production registration by default, disabled production schema exposure, rejected duplicate origins and bounded uploads, socket inputs, draft attempts and session reads. Idle event reads check ownership and the watermark without fetching the entire workflow or querying an empty history.
+2. **Model inputs** — `5f328f0` restricted extraction prompts to recognized declarations and escaped chat delimiters in hypotheses. Tool grants and evidence checks remain independent of model text. Both jobs passed [hosted verification](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52966968913).
+3. **Local verification** — 44 unit and 123 integration tests passed, including the prior 162. Both databases reached `0007` without drift. Ruff, strict mypy, documentation checks, frozen frontend install, lint, formatting, TypeScript, six frontend tests and the production build passed. Locked Python and pnpm audits reported no known vulnerabilities within their coverage.
+4. **Browser** — Chrome exercised registration, an owner permission check, draft edits, socket interruption, REST replay and resumption after sequence six, queued cancellation and logout. A temporary test operator ran the Ollama template through two Redis workers. Run `12529e43` finished six tasks in 872 ms with 55 events and 149 tokens. Two declarations were verified, two findings remained unresolved and a separate one-token run produced a dead letter. The temporary operator was disabled and the test processes stopped.
+5. **Measurements** — One [paired benchmark](docs/BENCHMARKS.md) measured median queue-to-completion times of 782.283 ms uncached and 483.025 ms cached. These numbers describe a warm, local six-task review.
+
+**Readiness** — The local profile passed. The [Phase 9 checklist](docs/SECURITY.md) covers hosting, trusted service boundaries, credentials, recovery, edge controls, retention and target capacity. Production settings were tested in isolation. Public operation remains unverified. Stop after Phase 8.
+
 ## Phase 7 · Interactive dashboard
 
 Started at synchronized `8ccc147` with the repository-local Git identity intact.

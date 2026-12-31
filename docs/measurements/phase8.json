@@ -1,0 +1,96 @@
+{
+  "ollama": "0.40.22",
+  "model": "qwen2.5:0.5b",
+  "digest": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+  "runtime_bytes": 456361245,
+  "quantization": "Q4_K_M",
+  "python": "3.12.16",
+  "workers": 2,
+  "runs": [
+    {
+      "cache": "miss",
+      "elapsed_ms": 844.289,
+      "provider_ms": 381,
+      "input_tokens": 107,
+      "output_tokens": 42,
+      "charged": 149,
+      "verified": [
+        "Declared PostgreSQL version is 17.",
+        "Declared component is ledger-reader."
+      ],
+      "unresolved_count": 2
+    },
+    {
+      "cache": "hit",
+      "elapsed_ms": 483.025,
+      "provider_ms": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "charged": 0,
+      "verified": [
+        "Declared PostgreSQL version is 17.",
+        "Declared component is ledger-reader."
+      ],
+      "unresolved_count": 2
+    },
+    {
+      "cache": "miss",
+      "elapsed_ms": 778.452,
+      "provider_ms": 358,
+      "input_tokens": 107,
+      "output_tokens": 42,
+      "charged": 149,
+      "verified": [
+        "Declared PostgreSQL version is 17.",
+        "Declared component is ledger-reader."
+      ],
+      "unresolved_count": 2
+    },
+    {
+      "cache": "hit",
+      "elapsed_ms": 519.313,
+      "provider_ms": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "charged": 0,
+      "verified": [
+        "Declared PostgreSQL version is 17.",
+        "Declared component is ledger-reader."
+      ],
+      "unresolved_count": 2
+    },
+    {
+      "cache": "miss",
+      "elapsed_ms": 782.283,
+      "provider_ms": 353,
+      "input_tokens": 107,
+      "output_tokens": 42,
+      "charged": 149,
+      "verified": [
+        "Declared PostgreSQL version is 17.",
+        "Declared component is ledger-reader."
+      ],
+      "unresolved_count": 2
+    },
+    {
+      "cache": "hit",
+      "elapsed_ms": 461.269,
+      "provider_ms": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "charged": 0,
+      "verified": [
+        "Declared PostgreSQL version is 17.",
+        "Declared component is ledger-reader."
+      ],
+      "unresolved_count": 2
+    }
+  ],
+  "medians_ms": {
+    "hit": 483.025,
+    "miss": 782.283
+  },
+  "commit": "5f328f0e0b4610c2f0da4fc554dd61ab1476c050",
+  "benchmark_max_rss_bytes": 143769600,
+  "cache_seconds": 300
+}

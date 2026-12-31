@@ -5,7 +5,7 @@ import json
 import re
 from uuid import UUID
 
-from inferencegrid.agents.evidence import analyze
+from inferencegrid.agents.evidence import analyze, observation
 from inferencegrid.protocols.agents import Analysis, AnalysisInput, Finding
 
 from .catalog import Model
@@ -18,15 +18,15 @@ def render(body: AnalysisInput, files: dict[str, bytes], timeout: float) -> Infe
     topic = body.topic
     if topic in ("architecture", "dependencies"):
         component = topic == "architecture"
-        data = files["service.ini" if component else "dependencies.txt"].decode()
-        lines = [line for line in data.splitlines() if line and not line.startswith(("#", "["))]
+        path = "service.ini" if component else "dependencies.txt"
+        lines = [line for line in files[path].decode().splitlines() if observation(path, line)]
         field = "component" if component else "PostgreSQL version number (digits only)"
         instruction = f"Extract the {field} from {' '.join(lines)}. JSON only with key value."
     else:
         instruction = (
             "Suggest one short measurement to test the following unverified performance hypothesis. "
             "Do not assert results. Return a single sentence under 120 characters in JSON field value. Hypothesis: "
-            + json.dumps(body.claim)
+            + json.dumps(body.claim).replace("<", "\\u003c").replace(">", "\\u003e")
         )
     return InferenceRequest(
         capability="extract" if topic in ("architecture", "dependencies") else "recommend",

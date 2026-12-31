@@ -63,6 +63,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     app = FastAPI(
         title="InferenceGrid",
+        openapi_url=None if settings.env == "production" else "/openapi.json",
         version="0.1.0",
         lifespan=lifespan,
         redirect_slashes=False,

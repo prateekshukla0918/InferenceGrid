@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from .auth import Owner
-from .dependencies import Database
+from .dependencies import Database, Services
 from .execution import AttemptView
 from .workflows import Detail, Store, detail
 
@@ -77,10 +77,12 @@ async def redelivery(
     workflow_id: UUID,
     task_id: UUID,
     store: Store,
+    services: Services,
     response: Response,
     key: Annotated[str, Header(alias="Idempotency-Key", pattern=r"^[\x20-\x7E]{1,128}$")],
 ) -> Detail:
     """Copy the authored graph only. The owner must explicitly start the new run."""
+    services.throttle.check("draft", str(store.owner), 12)
     source = await store.get(workflow_id)
     letter = next(
         (item for item in await letters(workflow_id, store) if item.task_id == task_id), None

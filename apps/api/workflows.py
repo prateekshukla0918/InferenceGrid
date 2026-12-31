@@ -86,10 +86,12 @@ def detail(row: Workflow, response: Response) -> Detail:
 @router.post("", status_code=201, responses={200: {"model": Detail}})
 async def create(
     body: Draft,
+    services: Services,
     response: Response,
     store: Store,
     key: Annotated[str, Header(alias="Idempotency-Key", pattern=r"^[\x20-\x7E]{1,128}$")],
 ) -> Detail:
+    services.throttle.check("draft", str(store.owner), 12)
     row, created = await store.create(body, key)
     response.status_code = 201 if created else 200
     response.headers["Location"] = f"/api/v1/workflows/{row.id}"

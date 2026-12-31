@@ -14,6 +14,7 @@ from inferencegrid.persistence.models import (
     ExecutionAttempt,
     ExecutionEvent,
     TaskDependency,
+    Workflow,
     WorkflowTask,
 )
 from inferencegrid.protocols.agents import Report, Result
@@ -269,17 +270,26 @@ async def events(
     limit: PageSize = 25,
     topic: Annotated[str | None, Query(max_length=64)] = None,
 ) -> Events:
-    row = await store.get(workflow_id)
+    watermark = await store.db.scalar(
+        select(Workflow.event_seq).where(
+            Workflow.id == workflow_id, Workflow.owner_id == store.owner
+        )
+    )
+    if watermark is None:
+        raise ServiceError(404, "NOT_FOUND", "Workflow not found.")
+    # Idle socket heartbeats need ownership and the cursor, no graph or event payload.
+    if after >= watermark:
+        return Events(items=[], next_after=None, high_watermark=watermark)
     query = select(ExecutionEvent).where(
         ExecutionEvent.workflow_id == workflow_id,
         ExecutionEvent.seq > after,
-        ExecutionEvent.seq <= row.event_seq,
+        ExecutionEvent.seq <= watermark,
     )
     if topic:
         query = query.where(ExecutionEvent.kind == topic)
     rows = (await store.db.scalars(query.order_by(ExecutionEvent.seq).limit(limit + 1))).all()
     return Events(
         items=[Event.model_validate(r, from_attributes=True) for r in rows[:limit]],
-        high_watermark=row.event_seq,
+        high_watermark=watermark,
         next_after=rows[limit - 1].seq if len(rows) > limit else None,
     )

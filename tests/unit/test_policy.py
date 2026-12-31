@@ -76,3 +76,34 @@ def test_rate_limiter(monkeypatch: pytest.MonkeyPatch) -> None:
     limiter.check("user", "b", 1)
     monkeypatch.setattr("apps.api.throttle.monotonic", lambda: 120)
     limiter.check("user", "a", 1)
+
+
+def test_production_boundaries() -> None:
+    from apps.api.factory import create_app
+
+    key = secrets.token_urlsafe(48)
+    base: dict[str, object] = dict(
+        env="production",
+        allowed_origins=["https://demo.example.org"],
+        session_secret=key,
+        database_url="postgresql+psycopg:///app",
+        execution_backend="distributed",
+        redis_url="unix:///run/ig/redis.sock",
+        worker_secret=secrets.token_urlsafe(48),
+    )
+    cfg = Settings.model_validate(base)
+    assert create_app(cfg).openapi_url is None and not cfg.allow_registration
+    cases: list[dict[str, object]] = [
+        dict(session_secret="x" * 48),
+        dict(worker_secret=key),
+        dict(worker_secret=None),
+        dict(redis_url=None),
+        dict(bind_host="0.0.0.0"),
+        dict(log_level="DEBUG"),
+        dict(allowed_origins=["https://localhost"]),
+        dict(database_url="postgresql+psycopg:///inferencegrid_dev"),
+        dict(database_url="postgresql+psycopg://db.example.org/app"),
+    ]
+    for invalid in cases:
+        with pytest.raises(ValidationError):
+            Settings.model_validate({**base, **invalid})

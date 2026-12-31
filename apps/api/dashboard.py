@@ -89,7 +89,8 @@ async def read_page(
 @router.websocket("/workflows/{workflow_id}/stream")
 async def stream(socket: WebSocket, workflow_id: UUID, after: After = 0) -> None:
     services: Resources = socket.app.state.resources
-    if socket.headers.get("origin") not in services.settings.allowed_origins:
+    origins = socket.headers.getlist("origin")
+    if len(origins) != 1 or origins[0] not in services.settings.allowed_origins:
         await socket.close(code=4403)
         return
     cookie = socket.cookies.get(COOKIE)

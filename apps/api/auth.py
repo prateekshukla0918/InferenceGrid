@@ -56,7 +56,8 @@ def session_view(user: User, claims: Claims) -> SessionView:
 
 
 def check_origin(request: Request, services: Services) -> None:
-    if request.headers.get("origin") not in services.settings.allowed_origins:
+    origins = request.headers.getlist("origin")
+    if len(origins) != 1 or origins[0] not in services.settings.allowed_origins:
         raise ServiceError(403, "ORIGIN_DENIED", "Trusted Origin required.")
 
 
@@ -91,6 +92,8 @@ def public_identity(request: Request, services: Services, body: Credentials) -> 
 async def register(
     request: Request, body: Credentials, db: Database, services: Services
 ) -> Profile:
+    if services.settings.env == "production" and not services.settings.allow_registration:
+        raise ServiceError(403, "REGISTRATION_CLOSED", "Registration is closed.")
     email = public_identity(request, services, body)
     user = await services.auth.register(db, email, body.password.get_secret_value())
     return profile(user)
@@ -118,6 +121,7 @@ async def login(
 @router.get("/me")
 async def me(cookie: SessionCookie, db: Database, services: Services) -> SessionView:
     claims = services.auth.verify(cookie)
+    services.throttle.check("user", str(claims.user_id), 120)
     return session_view(await resolve_user(db, claims), claims)
 
 

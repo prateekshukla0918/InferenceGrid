@@ -1,3 +1,4 @@
+import asyncio
 import time
 from uuid import UUID, uuid4
 
@@ -11,6 +12,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+BODY_SECONDS = 10
 MAX_BYTES = 256 * 1024
 
 
@@ -123,14 +125,21 @@ class RequestBoundary:
             return {"type": "http.request", "body": bytes(body), "more_body": False}
 
         try:
-            async for chunk in request.stream():
-                if len(body) + len(chunk) > MAX_BYTES:
-                    await failure(413, "BODY_TOO_LARGE", "Request exceeds 256 KiB.")(
-                        scope, receive, respond
-                    )
-                    return
-                body.extend(chunk)
-            await self.app(scope, replay, respond)
+            try:
+                async with asyncio.timeout(BODY_SECONDS):
+                    async for chunk in request.stream():
+                        if len(body) + len(chunk) > MAX_BYTES:
+                            await failure(413, "BODY_TOO_LARGE", "Request exceeds 256 KiB.")(
+                                scope, receive, respond
+                            )
+                            return
+                        body.extend(chunk)
+            except TimeoutError:
+                await failure(408, "REQUEST_TIMEOUT", "Request body timed out.")(
+                    scope, receive, respond
+                )
+            else:
+                await self.app(scope, replay, respond)
         except Exception:
             if status is not None:
                 raise

@@ -14,6 +14,11 @@ from inferencegrid.inference.catalog import Model, Policy
 from inferencegrid.orchestration.retry import RetryPolicy
 
 
+def production_secret(value: str) -> None:
+    if not value.isascii() or not value.isprintable() or " " in value or len(set(value)) < 12:
+        raise ValueError("Use an independent randomly generated secret")
+
+
 class ClusterSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="IG_", extra="ignore", hide_input_in_errors=True, frozen=True
@@ -70,6 +75,10 @@ class ClusterSettings(BaseSettings):
             or url.password
         ):
             raise ValueError("Worker API must use local loopback")
+        if self.env == "production" and self.execution_backend == "distributed":
+            production_secret(self.credential())
+            if not self.redis_url or not self.redis_url.get_secret_value():
+                raise ValueError("Explicit private production Redis URL required")
         broker = urlsplit(self.broker())
         if broker.scheme != "unix" and (
             broker.scheme != "redis" or broker.hostname not in ("127.0.0.1", "localhost", "::1")
@@ -88,6 +97,7 @@ class Settings(ClusterSettings):
     inference_timeout: float = Field(default=15, gt=0, le=30)
     database_url: SecretStr
     session_secret: SecretStr = Field(min_length=32)
+    allow_registration: bool = False
     session_seconds: int = Field(default=3600, ge=60, le=86400)
     log_level: Literal["INFO", "WARNING", "ERROR", "DEBUG"] = "INFO"
     allowed_origins: tuple[str, ...] = ("http://127.0.0.1:8000",)
@@ -110,6 +120,23 @@ class Settings(ClusterSettings):
             raise ValueError("Tests require the isolated inferencegrid_test database")
         if self.env != "test" and url.database == "inferencegrid_test":
             raise ValueError("Test database requires test mode")
+        if self.env == "production":
+            signing = self.session_secret.get_secret_value()
+            production_secret(signing)
+            if self.worker_secret and signing == self.worker_secret.get_secret_value():
+                raise ValueError("Use independent session and worker keys")
+            if any(os.environ.get(k) for k in ("PGHOST", "PGHOSTADDR", "PGSERVICE")):
+                raise ValueError("Configure production database host only through IG_DATABASE_URL")
+            if url.database == "inferencegrid_dev" or self.log_level == "DEBUG":
+                raise ValueError("Development configuration forbidden in production")
+            if (
+                url.host
+                and not url.host.startswith("/")
+                and url.query.get("sslmode") != "verify-full"
+            ):
+                raise ValueError("Production PostgreSQL TCP requires verify-full")
+            if any(k in url.query for k in ("host", "hostaddr", "service", "dbname")):
+                raise ValueError("Use a single explicit database target")
         if not self.allowed_origins or not self.session_secret.get_secret_value().strip():
             raise ValueError("Origins and signing key are required")
         for value in self.allowed_origins:
@@ -122,12 +149,14 @@ class Settings(ClusterSettings):
                 or "*" in value
             ):
                 raise ValueError("Provide explicit HTTP(S) origins without paths")
+            if self.env == "production" and origin.hostname in {"localhost", "127.0.0.1", "::1"}:
+                raise ValueError("Development origins forbidden in production")
             if origin.scheme == "http" and (
                 self.env == "production" or origin.hostname not in {"127.0.0.1", "localhost", "::1"}
             ):
                 raise ValueError("Only local development may use HTTP")
-        if self.env != "production" and self.bind_host not in {"127.0.0.1", "localhost", "::1"}:
-            raise ValueError("Bind to loopback in local environments")
+        if self.bind_host not in {"127.0.0.1", "localhost", "::1"}:
+            raise ValueError("Bind to loopback behind a trusted proxy")
         return self
 
     @property

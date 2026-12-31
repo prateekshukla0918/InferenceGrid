@@ -1,6 +1,6 @@
 # Contributing to InferenceGrid
 
-Use the [local setup](README.md) to initialize the isolated Phase 1 backend. Keep later-phase agent execution, worker and browser changes separate.
+Use the [local setup](README.md) for the API, worker and dashboard. Keep development and test settings separate.
 
 ## Current documentation work
 
@@ -17,11 +17,11 @@ Use Python 3.12 with uv and the committed `uv.lock`. Hatchling packages `apps` a
 | Root | `uv run ruff format --check .` and `uv run ruff check .` | Verify Python formatting and lint. |
 | Root | `uv run mypy` | Check application, domain, test and script types. |
 | Root | `uv run pytest tests/unit` and `uv run pytest tests/integration` | Run deterministic and isolated service suites separately. |
-| Root | `uv run python -m inferencegrid.workers` | Launch an independent worker once P4 supplies it. |
-| `apps/web` | `pnpm install --frozen-lockfile` | Install pinned client dependencies after a manifest and lockfile exist. |
-| `apps/web` | `pnpm dev`, `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test`, `pnpm build` | Reserve scripts for local development, checks and production build. |
+| Root | `IG_EXECUTION_BACKEND=distributed uv run --locked python -m apps.worker.main` | Launch a worker with the distributed API and Redis running. |
+| `apps/web` | `pnpm install --frozen-lockfile` | Install pinned client dependencies. |
+| `apps/web` | `pnpm dev`, `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test`, `pnpm build` | Run the client, checks and production build. |
 
-The worker and client commands are reserved for future phases. Node.js 26.14.0 and pnpm 12.26.0 are the locally observed pair. Revalidate and pin client versions and an app-local `pnpm-lock.yaml` when scaffolding the dashboard in P7.
+The dashboard uses Node.js 26.14.0 and pnpm 12.26.0. Keep the app-local lockfile in sync with the manifest. The [browser test](apps/web/README.md) writes to an isolated running backend.
 
 ## Code and review standards
 

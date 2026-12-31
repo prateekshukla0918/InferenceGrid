@@ -74,6 +74,8 @@ Status for ADR-001 through ADR-010 — accepted for design in Phase 0, pending i
 
 ## ADR-008 · Live updates
 
+Superseded for the Phase 7 dashboard by ADR-019.
+
 - **Context** — One dashboard needs multiple filtered event topics, cursor replay and changing subscriptions.
 - **Selected approach** — WebSockets for multiplexed subscriptions, REST for mutations and history.
 - **Alternatives considered** — Server-Sent Events with reconnect IDs or periodic REST polling.
@@ -179,3 +181,9 @@ Accepted for Phase 5. Independent workers share one small local model host. The 
 - **Consistency** — Reserve under the workflow lock, release it during generation and recheck authority before settlement. PostgreSQL can commit the usage record and owner-scoped cache entry together. Keeping this cache in Redis would need a separate protocol to prevent publication after revocation.
 - **Cost** — One slot limits throughput. Conservative charges can exhaust a budget when the provider omits usage. Catalog changes require restarting the API. The design assumes trusted local services and one control plane.
 - **Revisit** — Measure queue delay and memory before increasing parallelism. Native batching needs per-request output, cancellation and usage semantics. Multiple controllers would also need coordinated admission and model health state.
+
+## ADR-019 · One authorized workflow stream
+
+Accepted for Phase 7. The monitor follows one workflow at a time. This narrows [ADR-008](#adr-008--live-updates) to a read-only WebSocket carrying pages from the same ordered history as the [events endpoint](API.md). Operator views refresh separately over REST. Filter the timeline in the browser so gaps remain detectable.
+
+Each connection reads up to 100 committed events per page and releases the transaction before sending. When caught up, it checks again after 550 ms. A three-second send deadline and connection limits bound slow readers. Rechecking the session and owner on every page lets logout revoke an existing connection. Polling PostgreSQL adds reads per active viewer. Measure concurrent viewer load before introducing a wake-up mechanism.

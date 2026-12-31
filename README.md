@@ -4,7 +4,7 @@
 
 InferenceGrid coordinates specialized agents through typed messages, a PostgreSQL registry and a versioned workspace. A local example reads two approved fixture files, checks each claim against the source and produces a report.
 
-**Phase 6 · Fault tolerance and workflow recovery.** The scheduler resumes active workflows from PostgreSQL, retries known transient failures and records final task failures. Run a six-task review with [local Ollama or test agents](docs/INFERENCE.md). Independent workers use Redis Streams and authenticated leases. See the [restart demonstration](docs/DEMO_WORKFLOW.md) and [verification record](PROGRESS.md).
+**Phase 7 · Interactive dashboard.** Build a graph in Workflow Studio, watch a distributed run, inspect retries and compare claims with their evidence. The dashboard uses the existing scheduler, Redis workers and [local Ollama or deterministic agents](docs/INFERENCE.md). See the [restart demonstration](docs/DEMO_WORKFLOW.md) and [verification record](PROGRESS.md).
 
 ## Run locally
 
@@ -17,6 +17,7 @@ uv sync --locked
 sh scripts/postgres.sh init
 uv run --locked alembic upgrade head
 IG_ENV=test uv run --locked alembic upgrade head
+export IG_ALLOWED_ORIGINS='["http://127.0.0.1:5173","http://127.0.0.1:8000"]'
 uv run --locked python -m apps.api.main
 ```
 
@@ -29,6 +30,20 @@ uv run --locked python scripts/smoke.py
 ```
 
 The script registers and signs in two generated users, verifies `/auth/me`, creates and reads a draft, checks foreign access, revises and deletes its own draft, then logs out and checks revocation. It leaves two synthetic accounts per run. Credentials stay in memory. Wait for the one-minute rate window if repeated runs return 429.
+
+### Open the dashboard
+
+Use Node.js 26.14.0 and pnpm 12.26.0. Start the API with the allowed origins above. In another terminal run the following from the repository root.
+
+```sh
+cd apps/web
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Open [InferenceGrid](http://127.0.0.1:5173). Register or sign in, choose **Workflows → Repository template**, then **Validate**, **Save draft** and **Run workflow**. Loading the template registers missing agent roles for your account. Select a node to inspect the accepted output and attempts. Open **View report** to compare source lines with unresolved findings.
+
+The default deterministic review works without a model download. For real inference, first [configure the pinned local model](docs/INFERENCE.md) on the API and choose **Run settings → Ollama**. For worker activity, use the distributed setup below. New users are owners. Only an existing operator can view pool statistics, model health and aggregate usage. Owners can inspect their own routing decisions. See the [client guide](apps/web/README.md) for the proxy, live updates and browser verification.
 
 ### Run the DAG review
 
@@ -54,6 +69,7 @@ sh scripts/redis.sh install
 sh scripts/redis.sh start
 sh scripts/redis.sh status
 IG_ENV=test sh scripts/redis.sh start
+export IG_ALLOWED_ORIGINS='["http://127.0.0.1:5173","http://127.0.0.1:8000"]'
 IG_EXECUTION_BACKEND=distributed uv run --locked python -m apps.api.main
 ```
 
@@ -99,7 +115,7 @@ uv audit --locked
 
 Integration tests require the migrated test database, the isolated test Redis instance and a worker credential. They exercise upgrade, downgrade to base and re-upgrade in a fresh rollback-only schema. Never run a base downgrade on populated data. For a new, empty disposable test database only, the explicit round trip is `IG_ENV=test uv run --locked alembic downgrade base` followed by `IG_ENV=test uv run --locked alembic upgrade head`.
 
-## How a run will work
+## How a distributed run works
 
 1. An authenticated owner submits a bounded graph. The agent registry selects authorized specialists by capability.
 2. A custom Python scheduler validates dependencies, orders ready tasks and commits each dispatch intent with workflow state in PostgreSQL.
@@ -117,7 +133,7 @@ The [architecture diagrams](docs/ARCHITECTURE.md) show the proposed control, dat
 | Scheduling and agents | Kahn validation, a ready heap, durable joins, bounded AsyncIO execution and typed agent messages |
 | Storage and dispatch | PostgreSQL 17, SQLAlchemy, Alembic, transactional outbox and Redis Streams |
 | Inference | Async Ollama and fixture adapters, capability routing, token reservations and scoped caching |
-| Dashboard | React, TypeScript, Vite, pnpm and WebSockets with REST replay |
+| Dashboard | React, TypeScript, React Flow, Tailwind CSS, Vite, pnpm and WebSockets with REST replay |
 | Development | uv, Ruff, mypy, pytest, native services or optional Docker Compose |
 | Operations | Structured logs, correlation IDs, metrics and trace context with optional OpenTelemetry export |
 
@@ -132,6 +148,6 @@ Start with the [requirements](docs/REQUIREMENTS.md) and [Autonomous Repository I
 | Interfaces and safeguards | [PostgreSQL schema](docs/DATABASE.md) · [API contracts](docs/API.md) · [Security and threat model](docs/SECURITY.md) |
 | Delivery | [Benchmarks](docs/BENCHMARKS.md) · [Roadmap](ROADMAP.md) · [Progress](PROGRESS.md) · [Contributing](CONTRIBUTING.md) |
 
-`apps/api` contains the control plane, `apps/worker` runs the execution client and `apps/demos` holds the process harness. `apps/web` is reserved for the dashboard. The [shared package](packages/inferencegrid/README.md) separates domain policy from HTTP. GitHub Actions runs unit, PostgreSQL, Redis and process tests on main pushes and pull requests.
+`apps/api` contains the control plane, `apps/worker` runs the execution client and `apps/demos` holds the process harness. [apps/web](apps/web/README.md) contains the dashboard. The [shared package](packages/inferencegrid/README.md) separates domain policy from HTTP. GitHub Actions runs frontend checks and builds alongside Python unit, PostgreSQL, Redis and process tests on main pushes and pull requests.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development standards and checks.

@@ -1,5 +1,13 @@
 # Interview guide
 
+## Phase 7 implementation questions
+
+**How does the dashboard recover from a missed update?** A workflow sequence orders committed events. The client resumes from the last contiguous entry, skips duplicates and fills gaps from the same history over REST. The timeline describes what happened. The graph, results and charges come from refreshed authorized projections.
+
+**Where is access enforced?** The API checks cookie, Origin and workflow ownership before a stream opens and rechecks the session and owner on each page. Writes carry CSRF tokens. Worker details and cross-workflow model statistics require the operator role. A stale draft revision fails before it can overwrite another edit.
+
+**Can a successful model call verify a claim?** No. The report groups findings by the server's independent evidence decisions. The local walkthrough verified the two file declarations and left the performance hypothesis and the model's suggestion unresolved.
+
 ## Phase 6 implementation questions
 
 **What is the checkpoint?** Each commit already records the graph, successful parents, result winners, context, attempts, token ledger and dispatch intent. Rebuild derived counts under the workflow lock. A second serialized graph would require its own consistency rules.
@@ -127,7 +135,7 @@ An owner submits a bounded graph. Specialists are selected by capability. A Pyth
 | Why PostgreSQL for variable-shaped agent output? | Foreign keys and conditional writes guard structure. JSONB carries versioned results. | MongoDB can hold flexible documents. The most important queries here cross tasks, attempts and dependencies. |
 | Why build a scheduler? | The project needs explicit admission, bounded expansion and verifiable retry semantics. Kahn validation visits each node and edge once. | Frameworks accelerate prototypes. Custom logic requires race and fault tests. |
 | What proves inference is real? | Record adapter kind, model revision, usage source and cache disposition. Require a local run with an actual provider response. | Fixtures establish control flow only. Cloud inference adds consent, egress and cost concerns. |
-| Why use WebSockets? | Change filters for multiple topics on one authenticated connection. Resume from durable event cursors. | SSE simplifies one-way updates. REST polling remains available during disconnects. |
+| Why use WebSockets? | Stream committed activity for one workflow and resume from its durable event cursor. | SSE simplifies one-way updates. REST polling remains available during disconnects. |
 | Why skip a local cluster? | A native or Compose service pair leaves room to measure a small model. | Kubernetes becomes attractive for multiple hosts and independent rollouts. |
 | Can execution happen twice? | Yes. An ambiguous publish or lost acknowledgement permits duplicates. A locked current attempt can commit the result once. | External calls can repeat. Require idempotency keys or stop for reconciliation. |
 

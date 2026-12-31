@@ -2,7 +2,7 @@
 
 ## Implemented accounts and drafts
 
-The implementation sections describe the running API through Phase 6. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
+The implementation sections describe the running API through Phase 7. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
 
 | Method and path | Request and authorization | Response |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ The implementation sections describe the running API through Phase 6. Paths are 
 - `Summary = {id,name,state,provider_mode,revision,created_at}`. `Detail` adds the authored graph, limits, policy, event sequence and execution fields below. Drafts retain `CREATED` through edits. History is ordered newest first with UUID tie-breaking. A signed cursor binds owner and state filter.
 - Use the quoted ETag verbatim, for example `If-Match: "1"`. Missing revision returns 428, stale revision 412, non-draft mutation 409 and missing or foreign resource 404. Every supplied field replaces the prior value, including whole graphs and limits. Null and unknown fields are rejected. Deleting the draft releases the creation key. The [decision record](DECISIONS.md) covers this extension.
 - Draft storage checks node count, shapes, unique keys and edges, valid endpoints, self-links, nesting, snapshot ID syntax, time (1–600 s) and tokens (1–16,384). Agent IDs and capabilities are metadata until validation and start. Both operations check registry authorization, role-specific inputs and cycles.
-- A saved draft has not passed execution admission. Model management and WebSockets remain unavailable. Operator routes are enabled only in distributed mode.
+- A saved draft has not passed execution admission. Model configuration is read-only. Worker and queue monitoring require distributed mode and an operator account.
 
 ## Implemented registry and history
 
@@ -108,7 +108,7 @@ Distributed mode adds three operator reads alongside the shared routes. A signed
 | --- | --- |
 | GET `/workers` | Registered identities for this pool, process instance, name, creation and heartbeat timestamps, capabilities, protocol, state, capacity, active and free slots. |
 | GET `/workers/{worker_id}` | Same record or 404. |
-| GET `/metrics/queues` | Broker status, backlog and pending when reachable, registered, available, busy and stale workers, active and free slots, open offers, failures, repeats, expired leases and replacement generations. Cumulative counts include historical rows. |
+| GET `/metrics/queues` | Broker status, backlog and pending when reachable, registered, available, busy and stale workers, active and free slots, open offers, failures, repeats, expired leases and replacement generations. `reclaimed_tasks` counts dispatch generations above one. `reclaimed_deliveries` counts acquired leases marked as reclaimed. Cumulative counts include historical rows. |
 
 Owners still use the existing workflow endpoints with unchanged cookie and CSRF rules. Attempt views include nullable `worker_id`, `dispatch_id`, `stream_id`, `renewed_at` and `lease_until`. Workflow events include generation, acquisition metadata and duration where applicable. Foreign reads return 404. `/health/live` reports process availability. `/health/ready` requires revision `0007` and adds a Redis PING only in distributed mode. No available workers can coexist with a ready API.
 
@@ -145,6 +145,15 @@ Invalid credentials return 403, malformed bodies or missing headers 422, and tra
 | GET `/metrics/recovery` | Operator. Cumulative retry starts, average wait in ms, dead letters, distinct recovered workflows, recovery count, average reconciliation time in ms and attempt counts by failure class. Empty averages are null. |
 
 Redelivery copies the authored graph and limits into a new workflow. Review the entire draft before using the ordinary start endpoint. That explicit start runs the whole graph with a fresh allowance. No endpoint reopens a terminal run or modifies its accepted results. The [lifecycle](WORKFLOW_LIFECYCLE.md) defines the recovery events and timing.
+
+## Implemented dashboard reads
+
+- **GET `/overview`** returns the current execution backend, owner-only workflow and task counts keyed by state, inference calls, hits, charged tokens and seven calendar days of workflow starts in UTC. Missing state keys mean zero. A start is the first transition into the queue. Infrastructure totals remain on the separate operator routes.
+- **WebSocket `/workflows/{workflow_id}/stream?after=0`** requires an explicitly allowed browser Origin, the session cookie and workflow ownership. The cursor is exclusive. Each text frame is the unfiltered REST events page with `items`, `next_after` and `high_watermark`. Pages contain up to 100 events. Empty pages act as heartbeats. Agent entries describe activity without exposing private context or message bodies.
+
+The API rechecks ownership and session validity before every page. Invalid handshakes are denied before upgrade. After upgrade, session revocation closes with 4401, a missing workflow with 4404 and a cursor beyond the watermark with 4400. Client data frames violate the read-only protocol. All writes still use REST with CSRF protection.
+
+The client keeps the highest contiguous workflow sequence. On disconnect it replays `GET /workflows/{workflow_id}/events?after=N&limit=100` and retries the socket with capped exponential backoff. Pages may overlap. Drop duplicates, reject gaps and resume at the last good sequence. Connection limits are four per user, 64 per API process and 20 connection attempts per user per minute.
 
 ## Full target contract
 
@@ -285,7 +294,9 @@ For interval queries accept UTC `from` inclusive and `to` exclusive, default the
 | GET `/metrics/workers` | Operator | 200 `{as_of, online, suspect, draining, busy_slots, total_slots}`. |
 | GET `/metrics/inference` | Operator, interval | 200 `{from, to, series: [{adapter_kind, model_id, calls, failures, tokens, p95_ms, cache_hits}]}`. No raw requests. |
 
-## WebSocket subscriptions
+## Proposed multiplexed WebSocket subscriptions
+
+This design is deferred. Use the single-workflow stream above for the current dashboard.
 
 Upgrade `GET /api/v1/ws` with an authenticated same-origin session. Validate Origin and session before 101, check role and ownership per subscription and delivery, and close on revocation. No tokens in query strings. Only subscribe, unsubscribe and progress frames are accepted. Mutations remain REST commands.
 

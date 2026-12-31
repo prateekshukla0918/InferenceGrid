@@ -30,6 +30,11 @@ def check_markdown() -> None:
         .split("\0")
     )
     files = {(ROOT / name).resolve() for name in paths if name}
+    screenshots = {
+        p.resolve()
+        for p in (ROOT / "docs/screenshots").glob("*.png")
+        if p.is_file() and not p.is_symlink()
+    }
     links = examples = 0
     for path in sorted(files):
         source = path.read_text(encoding="utf-8")
@@ -42,7 +47,10 @@ def check_markdown() -> None:
             if url.scheme or not url.path:
                 continue
             target = (path.parent / unquote(url.path)).resolve()
-            require(target in files and target.is_file(), f"{path}: broken link {destination}")
+            require(
+                (target in files or target in screenshots) and target.is_file(),
+                f"{path}: broken link {destination}",
+            )
             links += 1
     print(f"{len(files)} Markdown files, {links} relative file links, {examples} JSON examples")
 

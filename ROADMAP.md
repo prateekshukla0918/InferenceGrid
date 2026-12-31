@@ -1,6 +1,6 @@
 # Development roadmap
 
-Phases 0–7 cover architecture, the authenticated backend, agent collaboration, DAG execution, [distributed workers](docs/DISTRIBUTED_EXECUTION.md), [local inference](docs/INFERENCE.md), [workflow recovery](docs/WORKFLOW_LIFECYCLE.md) and the [interactive dashboard](apps/web/README.md). See [verification and delivery status](PROGRESS.md) for publication and CI results. Phase 8 verified the existing fixture workflow under the [focused hardening scope](docs/SECURITY.md). Phase 9 remains planned. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
+Phases 0–7 cover architecture, the authenticated backend, agent collaboration, DAG execution, [distributed workers](docs/DISTRIBUTED_EXECUTION.md), [local inference](docs/INFERENCE.md), [workflow recovery](docs/WORKFLOW_LIFECYCLE.md) and the [interactive dashboard](apps/web/README.md). See [verification and delivery status](PROGRESS.md) for publication and CI results. Phase 8 verified the existing fixture workflow under the [focused hardening scope](docs/SECURITY.md). Phase 9 delivered a [single-host package](infra/README.md) and a local release rehearsal. Public deployment remains pending. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
 
 ## Phase 0 · Architecture and project initialization
 
@@ -87,9 +87,11 @@ The original plan below includes a broader role set and experiments. The deliver
 
 ## Phase 9 · Deployment and documentation
 
+**Status** — Local release preparation complete. No VM, public DNS, certificate or live demo was provisioned. Follow the [host checklist](infra/README.md) once capacity and access are available. The [release record](PROGRESS.md) distinguishes tested behavior from remaining host checks.
+
 - **Objective** — Make the private local release reproducible. Owns NFR-08.
 - **Dependencies** — Phase 8 release evidence and risk review.
-- **Tasks** — Pin service images and toolchains, document native and Compose setup, migration and rollback, secrets, backups, restoration, monitoring, demo reproduction and teardown. Package release notes and troubleshooting guidance.
-- **Tests** — Clean-machine setup, restore drill on disposable storage, upgrade and rollback, low-resource fixture run and optional local model setup.
+- **Tasks** — Use locked application builds, native services, systemd supervision and a single HTTPS proxy. Document migration, rollback, restricted logins, backups, restoration and monitoring. The selected deployment has no Compose dependency.
+- **Tests** — Local TLS, socket-only Redis, real model execution, browser replay after restart, disposable PostgreSQL restore and CI unit-file validation completed. Clean-host installation, full rollback, public access, reboot and target resource tests remain open.
 - **Acceptance** — An independent operator can reproduce the release and identify which checks require a local artifact. No production or public readiness claim without the [security gates](docs/SECURITY.md).
 - **Exit** — Tag only a reviewed release with verified instructions, limitations, recovery steps and retained results. Public hosting requires a separate decision.

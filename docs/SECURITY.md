@@ -1,5 +1,9 @@
 # Security and trust boundaries
 
+## Release status
+
+The [single-host package](../infra/README.md) includes nginx restrictions, separate service credentials, revocable demo owners and a socket-only broker. The local TLS rehearsal used a temporary certificate and the test database. The [verification record](../PROGRESS.md) lists what passed. A public hostname, trusted certificate and Linux runtime checks remain pending.
+
 ## Phase 8 review and production gates
 
 Reviewed the API, worker and inference paths on the local single-controller profile. The browser exercised real sign-in, owner restrictions, cancellation and replay. Tests cover invalid sessions, ownership, role and lease checks, request limits, model boundaries and rollback. Dependency audits cover known advisories in the installed dependency sets. This work does not certify the application or an external deployment.

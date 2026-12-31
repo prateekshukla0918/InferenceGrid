@@ -1,5 +1,29 @@
 # Interview guide
 
+## Portfolio summary
+
+Built a Python and React orchestration platform that schedules multi-agent graphs across Redis workers, routes local inference under token budgets and traces each accepted result back to a versioned workflow and its evidence.
+
+### Three résumé bullets
+
+- Implemented a DAG scheduler and four-role collaboration engine with typed messages, bounded expansion, priority dispatch and independently verified fixture reports.
+- Built a PostgreSQL transactional outbox and Redis Streams worker pool with renewable leases, generation fencing and checkpoint recovery. Verified a six-task review across an API restart while retaining the accepted planner result.
+- Reduced median completion time from 782 ms to 483 ms with owner-scoped inference caching in three warm, paired six-task reviews using two workers and local Qwen2.5 0.5B on an Apple M3.
+
+### Three-minute walkthrough
+
+1. **0–30 seconds** — Start with the [local Ollama setup](../README.md) already running. Open the repository template. Show the planner, three parallel analyses, verifier and synthesis join. Explain how the scheduler detects cycles before dispatch.
+2. **30–75 seconds** — Choose Ollama, validate, save and run. Select an analysis node. Explain why a worker must present the current lease and generation. Use the timeline to replay short-lived steps.
+3. **75–120 seconds** — Show the model revision, token count and cache status. Open the report and expand the source line for PostgreSQL 17. Explain why the performance hypothesis remains unresolved.
+4. **120–155 seconds** — Run the same template again under the same account within the cache window. Show which calls actually hit. Use the [measured pairs](BENCHMARKS.md) for the performance claim.
+5. **155–180 seconds** — Explain the [restart drill](DEMO_WORKFLOW.md). Distinguish repeatable computation from a single accepted database result. Finish with the single-controller trade-off and the missing public-host validation.
+
+### Release and security questions
+
+**Why a single host?** The API owns graph admission, model concurrency and recovery. A local socket keeps Redis private, workers receive no PostgreSQL login, and nginx terminates HTTPS and forwards socket upgrades. A host outage affects everything. Horizontal control-plane scaling would require coordinated admission, session limits and recovery.
+
+**What did the release rehearsal prove?** A local TLS proxy served the built dashboard. Two workers completed a real model run. After an API restart, a new login retrieved the same report. A separate database restore preserved its ID, counters and verdict totals. Linux service startup and public operations remain host-specific checks in the [runbook](../infra/README.md).
+
 ## Phase 7 implementation questions
 
 **How does the dashboard recover from a missed update?** A workflow sequence orders committed events. The client resumes from the last contiguous entry, skips duplicates and fills gaps from the same history over REST. The timeline describes what happened. The graph, results and charges come from refreshed authorized projections.

@@ -86,6 +86,8 @@ Superseded for the Phase 7 dashboard by ADR-019.
 
 ## ADR-009 · Deployment
 
+Updated for the release by ADR-020.
+
 - **Context** — Running a cluster would compete with models and the desktop for limited memory.
 - **Selected approach** — Native processes with optional Docker Compose for repeatable local services. Keep the model on the host.
 - **Alternatives considered** — Kubernetes, including a local cluster, or native installations only.
@@ -187,3 +189,11 @@ Accepted for Phase 5. Independent workers share one small local model host. The 
 Accepted for Phase 7. The monitor follows one workflow at a time. This narrows [ADR-008](#adr-008--live-updates) to a read-only WebSocket carrying pages from the same ordered history as the [events endpoint](API.md). Operator views refresh separately over REST. Filter the timeline in the browser so gaps remain detectable.
 
 Each connection reads up to 100 committed events per page and releases the transaction before sending. When caught up, it checks again after 550 ms. A three-second send deadline and connection limits bound slow readers. Rechecking the session and owner on every page lets logout revoke an existing connection. Polling PostgreSQL adds reads per active viewer. Measure concurrent viewer load before introducing a wake-up mechanism.
+
+## ADR-020 · Single-host demo release
+
+Accepted for release preparation. The API admits runs and enforces process-local concurrency. The worker client requires a loopback API, the Redis client accepts local transports and the real model is pinned to an Ollama digest. A single Linux host preserves those boundaries. Use systemd for process isolation and restarts, nginx for TLS and WebSocket upgrades, and local sockets for storage. The [runbook](../infra/README.md) describes the service users, backup procedure and access restrictions.
+
+- **Alternatives** — Splitting a static frontend and free app services would still require somewhere to run persistent workers and private inference. A container stack would need additional networking configuration for the existing loopback constraints.
+- **Trade-off** — One host simplifies operation but can fail as a unit. A local dump cannot protect against host loss. Require independent backups and measure CPU inference latency before inviting reviewers.
+- **Revisit** — Reconsider separate hosts when capacity or uptime requires them, after designing authenticated service transport and coordinated admission.

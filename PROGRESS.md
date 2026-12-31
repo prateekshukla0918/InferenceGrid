@@ -1,5 +1,15 @@
 # InferenceGrid progress
 
+## Phase 9 · Local release finalized, public hosting pending
+
+Started at synchronized `3f6831e`. No account, domain, billable resource or public endpoint was created. The [single-host release guide](infra/README.md) covers production templates, a zero-cost candidate, the proxy, reviewer access, migration and rollback. The [README](README.md) includes the real Phase 7 dashboard screenshots, architecture and startup commands. The [interview guide](docs/INTERVIEW_GUIDE.md) includes a walkthrough and three résumé bullets.
+
+- **Package** — `d713338` passed both [hosted jobs](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/53008894528). CI checked systemd unit definitions with runner executable paths. No system services were installed on the development Mac. The production settings parsed with temporary independent secrets. Private Redis answered PING with port zero and append-only persistence. The owner login command issued and revoked a disposable account.
+- **Local release rehearsal** — Built the browser from the frozen lockfile and served it through nginx 1.31.11 on loopback using a temporary certificate and isolated test services. The entry page and readiness returned 200, anonymous session reads returned 401 and registration and the internal worker route returned 404 through the proxy. Chrome checked the Secure, HttpOnly, Strict cookie and followed 55 secure WebSocket events. Two workers completed the six-task review `9e89e926` in 1.73 s. Three uncached Ollama requests charged 149 tokens. Two findings were verified and two remained unresolved. A separate budget rejection produced a dead letter. This single walkthrough is distinct from the [paired benchmark](docs/BENCHMARKS.md).
+- **Persistence** — Stopped workers and restarted the API. A fresh login reopened the same completed report. The backup script dumped the test database. A separate PostgreSQL restore preserved schema `0007`, workflow ID, state, token count, event sequence and both finding counts. The temporary restore, dump and credentials were removed. Rehearsal services were stopped.
+- **Checks** — 44 backend unit, 123 integration and six frontend tests passed. Both local migration checks reported no drift. Ruff, mypy, ESLint, Prettier, TypeScript, production build, dependency audits, Markdown checks and Mermaid rendering passed.
+- **Outstanding** — A zero-cost deployment depends on available free VM capacity, account verification, SSH and DNS. Public TLS, host access controls, Linux service startup and reboot, target resources, off-host backup and a public browser demonstration remain unverified. The local release remains runnable without a hosted preview.
+
 ## Phase 8 · Security and performance hardening
 
 Started at synchronized `1f053f1`. The existing four-role fixture review remained the workload. No external ingestion or deployment was added.

@@ -1,16 +1,67 @@
 # InferenceGrid
 
-**Distributed Multi-Agent AI Orchestration & Inference Platform**
+InferenceGrid runs multi-agent workflows across independent workers and shows how each result was produced. Its Python scheduler coordinates tasks, its inference engine selects a local model, and its React dashboard follows a run from the first dispatch to the final evidence check.
 
-InferenceGrid coordinates specialized agents through typed messages, a PostgreSQL registry and a versioned workspace. A local example reads two approved fixture files, checks each claim against the source and produces a report.
+The bundled repository review illustrates a useful distinction. A model can suggest a performance test. Only a matching source declaration can establish that the fixture uses PostgreSQL 17. The report keeps the suggestion unresolved.
 
-**Phase 8 · Security and performance hardening.** Review the [deployment gates](docs/SECURITY.md) and [local benchmark](docs/BENCHMARKS.md). Build a graph in Workflow Studio, watch a distributed run, inspect retries and compare claims with their evidence. The dashboard uses the existing scheduler, Redis workers and [local Ollama or deterministic agents](docs/INFERENCE.md). See the [restart demonstration](docs/DEMO_WORKFLOW.md) and [verification record](PROGRESS.md).
+**Try it locally** using the instructions below. Public hosting is pending. The [single-host guide](infra/README.md) covers HTTPS, private services and revocable reviewer accounts. [Verification record](PROGRESS.md) · [GitHub Actions](https://github.com/prateekshukla0918/InferenceGrid/actions)
+
+![The live execution monitor shows a completed planner, a running analyst and two ready branches alongside the worker inspector and event timeline.](docs/screenshots/live.png)
+
+<details>
+<summary>Workflow Studio and the evidence report from the same local Ollama run</summary>
+
+![Editing a six-task workflow and the architecture analyst settings.](docs/screenshots/studio.png)
+
+![Two verified file declarations and two unresolved findings in the final report.](docs/screenshots/report.png)
+
+</details>
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI[React dashboard] <-->|HTTPS and WSS| Edge[nginx]
+    Edge <-->|Loopback| API[FastAPI control plane]
+    API <-->|Transactions and replay| DB[(PostgreSQL)]
+    API -->|Outbox relay| Queue[(Redis Streams)]
+    Queue -->|Deliveries| Workers[Independent workers]
+    Workers <-->|Claims, leases and results| API
+    API <-->|Structured inference| Model[Local Ollama]
+```
+
+The diagram shows the release configuration. Development uses a Vite proxy. The control plane contains the independently implemented collaboration engine, scheduler, outbox relay and inference router.
+
+| Engineering problem | Implementation |
+| --- | --- |
+| Coordinate specialized agents | Four roles exchange typed messages against a versioned workspace. Tool grants and task identities come from the host. |
+| Schedule a graph | Kahn's algorithm rejects cycles. A priority heap orders runnable tasks. Fan-in waits for committed parents. |
+| Survive interrupted dispatch | A transactional outbox stores dispatch intent with the state transition. A relay publishes to Redis Streams. |
+| Reject obsolete results | Workers acquire time-limited leases. A new generation fences out a late worker before it can update context or release children. |
+| Control inference costs | Filter by capability, health and memory, then rank by policy. Reserve tokens before generation and reconcile usage. Cache eligible results by owner and configuration. |
+| Resume after a restart | PostgreSQL holds the checkpoint, including accepted outputs, deadlines and retries. The controller reconstructs pending work. The browser resumes from a durable event cursor. |
+
+[Architecture details](docs/ARCHITECTURE.md) · [Worker failure walkthrough](docs/DEMO_WORKFLOW.md) · [Interview guide](docs/INTERVIEW_GUIDE.md)
+
+## What was measured
+
+On an Apple M3 with 8 GiB RAM, two Redis workers ran the six-task fixture with local Qwen2.5 0.5B Q4_K_M. After warmup, three owners each ran an uncached review followed by a cached repeat.
+
+| Median queue to completion | Effective task rate | New tokens per run |
+| --- | ---: | ---: |
+| Uncached · 782.283 ms | 7.67 tasks/s | 149 |
+| All three requests cached · 483.025 ms | 12.42 tasks/s | 0 |
+
+The cached median was **38.3% lower**. The measurement excludes startup, draft creation and browser rendering. The sample is too small to estimate tail latency or public capacity. See the [protocol and samples](docs/BENCHMARKS.md).
 
 ## Run locally
 
 Use Python 3.12, uv and native PostgreSQL 17 tools. On Apple Silicon with Homebrew, install any missing prerequisites with `brew install python@3.12 uv postgresql@17`. Local execution requires only PostgreSQL. Distributed execution and the full integration suite also need Redis 7+. Run from a short checkout path for the private Unix sockets. No Docker Desktop or paid service is required.
 
 ```sh
+git clone https://github.com/prateekshukla0918/InferenceGrid.git
+cd InferenceGrid
+# Homebrew on macOS. Elsewhere put PostgreSQL 17 tools on PATH.
 export PATH="$(brew --prefix postgresql@17)/bin:$PATH"
 uv sync --locked
 # First setup only. Starts the private server and creates both databases.
@@ -45,7 +96,7 @@ Open [InferenceGrid](http://127.0.0.1:5173). Register or sign in, choose **Workf
 
 The default deterministic review works without a model download. For real inference, first [configure the pinned local model](docs/INFERENCE.md) on the API and choose **Run settings → Ollama**. For worker activity, use the distributed setup below. New users are owners. Only an existing operator can view pool statistics, model health and aggregate usage. Owners can inspect their own routing decisions. See the [client guide](apps/web/README.md) for the proxy, live updates and browser verification.
 
-### Run the DAG review
+### Reproduce a deterministic DAG review
 
 Use one API process. The local supervisor owns up to four active workflows. Set `IG_LOCAL_SLOTS` from 1 to 4 to limit simultaneous invocations across this process, default 4. Individual drafts use `limits.concurrency` from 1 to 4, default 2. A start returns immediately after queuing. Fetch status with `GET /api/v1/workflows/{workflow_id}`.
 
@@ -82,7 +133,30 @@ IG_EXECUTION_BACKEND=distributed uv run --locked python -m apps.worker.main --na
 
 Run `uv run --locked python scripts/dag_smoke.py` from another terminal. Alternatively use the standalone [failure demonstrations](docs/DEMO_WORKFLOW.md) on the test services with `IG_ENV=test uv run --locked python -m apps.demos.demo`. The harness starts its own loopback server and worker processes. Stop the interactive workers with Ctrl+C before stopping the API. Use `sh scripts/redis.sh stop` and `IG_ENV=test sh scripts/redis.sh stop` for the private services. See [capacity, timing, credentials and recovery](docs/DISTRIBUTED_EXECUTION.md).
 
-### Replay the original Phase 2 collaboration example
+### Run with real local inference
+
+Start the local model server in a dedicated terminal from the repository root.
+
+```sh
+export OLLAMA_HOST=127.0.0.1:11435 OLLAMA_MODELS="$PWD/.local/ollama/models"
+export OLLAMA_NO_CLOUD=1 OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1
+ollama serve
+```
+
+With Redis running, stop the previous API and workers. In the API terminal set the model profile before restarting. The model tag must match the [approved digest](docs/INFERENCE.md).
+
+```sh
+# First setup only
+OLLAMA_HOST=127.0.0.1:11435 ollama pull qwen2.5:0.5b
+export IG_ALLOWED_ORIGINS='["http://127.0.0.1:5173","http://127.0.0.1:8000"]'
+export IG_MODELS=$(sed -n "s/^IG_MODELS='\\(.*\\)'$/\\1/p" infra/api.env.example)
+export IG_OLLAMA_PORT=11435 IG_INFERENCE_CACHE_SECONDS=300
+IG_EXECUTION_BACKEND=distributed uv run --locked python -m apps.api.main
+```
+
+Restart the workers with the two commands above. Choose **Repository template → Run settings → Ollama**, validate and run. Inspect **Inference** for the selected revision, charged tokens and cache status. Repeating the same review under the same owner within five minutes can reuse results. To reproduce the benchmark separately, follow the [test profile](docs/INFERENCE.md).
+
+### Replay the original collaboration example
 
 With the local cluster initialized, run these commands from the repository root. The API server can be stopped.
 
@@ -115,17 +189,14 @@ uv audit --locked
 
 Integration tests require the migrated test database, the isolated test Redis instance and a worker credential. They exercise upgrade, downgrade to base and re-upgrade in a fresh rollback-only schema. Never run a base downgrade on populated data. For a new, empty disposable test database only, the explicit round trip is `IG_ENV=test uv run --locked alembic downgrade base` followed by `IG_ENV=test uv run --locked alembic upgrade head`.
 
-## How a distributed run works
+## Limits and delivery guarantees
 
-1. An authenticated owner submits a bounded graph. The agent registry selects authorized specialists by capability.
-2. A custom Python scheduler validates dependencies, orders ready tasks and commits each dispatch intent with workflow state in PostgreSQL.
-3. Independent workers pull from Redis Streams and acquire leased attempts. A generation check protects the accepted result when a delivery repeats.
-4. The inference engine selects a compatible healthy model within the remaining budget. A deterministic test path stays visibly separate from genuine local inference.
-5. A verifier checks source references. Owners follow committed events over REST or WebSockets and receive a report with evidence and limitations.
+- The review reads two controlled files. There is no arbitrary repository checkout, shell execution or general-purpose tool access.
+- Dispatch is at least once. Fencing protects committed results. Computation can repeat, and external effects would need their own idempotency.
+- The tested setup has one controller on a trusted host. Real inference requires the pinned Ollama artifact. Worker and aggregate model views require an operator.
+- A local TLS rehearsal exercised the production browser build, restart and restore. Public DNS, trusted certificates, host capacity and unattended operation remain unverified.
 
-The [architecture diagrams](docs/ARCHITECTURE.md) show the proposed control, data and recovery paths.
-
-## Technology stack and planned extensions
+## Technology stack
 
 | Area | Baseline |
 | --- | --- |
@@ -134,8 +205,8 @@ The [architecture diagrams](docs/ARCHITECTURE.md) show the proposed control, dat
 | Storage and dispatch | PostgreSQL 17, SQLAlchemy, Alembic, transactional outbox and Redis Streams |
 | Inference | Async Ollama and fixture adapters, capability routing, token reservations and scoped caching |
 | Dashboard | React, TypeScript, React Flow, Tailwind CSS, Vite, pnpm and WebSockets with REST replay |
-| Development | uv, Ruff, mypy, pytest, native services or optional Docker Compose |
-| Operations | Structured logs, correlation IDs, metrics and trace context with optional OpenTelemetry export |
+| Development | uv, Ruff, mypy, pytest, ESLint, Prettier and Playwright Core |
+| Operations | Structured logs, correlation IDs, nginx, systemd service templates and PostgreSQL backups |
 
 ## Explore the repository
 

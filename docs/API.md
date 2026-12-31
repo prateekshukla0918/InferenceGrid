@@ -2,7 +2,7 @@
 
 ## Implemented accounts and drafts
 
-The implementation sections describe the running API through Phase 5. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
+The implementation sections describe the running API through Phase 6. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
 
 | Method and path | Request and authorization | Response |
 | --- | --- | --- |
@@ -83,9 +83,9 @@ All paths in this table sit under `/api/v1/workflows`. Every lookup uses the ses
 | POST `/validate` | Send the complete draft. Returns 200 with `valid`, topological `ordered_keys` and `effective_limits`. Does not create a workflow. Invalid graph, inputs, capabilities or budget return 422. |
 | POST `/{workflow_id}/start` | Empty body, `Idempotency-Key` and quoted `If-Match`. Initial 202 returns QUEUED detail. Identical replay returns 200 with current detail. Conflicting command 409, stale draft 412, missing revision 428, active capacity 429. |
 | GET `/{workflow_id}` | 200 status and ETag. Includes `counts_by_state`, `generated_count`, `event_seq`, queued, started, cancellation and finish times, deadline and error code. Includes `tokens_reserved` and `tokens_used`. |
-| GET `/{workflow_id}/tasks` | Ascending task UUID with optional exclusive UUID `after`. Each item includes node key, agent, capability, dependencies, remaining count, priority, state, revision, timing, attempt count, safe error and accepted result. |
+| GET `/{workflow_id}/tasks` | Ascending task UUID with optional exclusive UUID `after`. Each item includes node key, agent, capability, dependencies, remaining count, priority, state, revision, timing, nullable `retry_at`, attempt count, safe error and accepted result. |
 | GET `/{workflow_id}/tasks/{task_id}` | A single owned task, 404 for a key from another workflow. |
-| GET `/{workflow_id}/tasks/{task_id}/attempts` | Ascending ordinal with exclusive integer `after`. Includes generation, revision, state, timing, deadline and safe failure code. A waiting node has no attempt. |
+| GET `/{workflow_id}/tasks/{task_id}/attempts` | Ascending ordinal with exclusive integer `after`. Includes generation, revision, state, timing, deadline, safe failure code, nullable `failure_class` and `stop_reason`. History includes all earlier generations. |
 | POST `/{workflow_id}/cancel` | Empty body. 202 while CANCELLING, 200 if already CANCELLED and 409 if COMPLETED or FAILED. Accepts an unused CREATED draft too. |
 | GET `/{workflow_id}/results` | Before settlement returns 409. Then 200 with state, provider mode, complete flag, nullable report and task outcomes. Failed or cancelled workflows retain accepted partial artifacts with a null final report. |
 | GET `/{workflow_id}/events` | Ascending sequence with exclusive integer `after` and optional exact `topic` such as `task.ready`. Returns metadata, timestamps, correlation and a consistent `high_watermark`. |
@@ -110,7 +110,7 @@ Distributed mode adds three operator reads alongside the shared routes. A signed
 | GET `/workers/{worker_id}` | Same record or 404. |
 | GET `/metrics/queues` | Broker status, backlog and pending when reachable, registered, available, busy and stale workers, active and free slots, open offers, failures, repeats, expired leases and replacement generations. Cumulative counts include historical rows. |
 
-Owners still use the existing workflow endpoints with unchanged cookie and CSRF rules. Attempt views include nullable `worker_id`, `dispatch_id`, `stream_id`, `renewed_at` and `lease_until`. Workflow events include generation, acquisition metadata and duration where applicable. Foreign reads return 404. `/health/live` reports process availability. `/health/ready` requires revision `0006` and adds a Redis PING only in distributed mode. No available workers can coexist with a ready API.
+Owners still use the existing workflow endpoints with unchanged cookie and CSRF rules. Attempt views include nullable `worker_id`, `dispatch_id`, `stream_id`, `renewed_at` and `lease_until`. Workflow events include generation, acquisition metadata and duration where applicable. Foreign reads return 404. `/health/live` reports process availability. `/health/ready` requires revision `0007` and adds a Redis PING only in distributed mode. No available workers can coexist with a ready API.
 
 ### Private HTTP on the loopback API
 
@@ -121,7 +121,7 @@ These POST routes are registered only for distributed execution and omitted from
 | `/internal/workers` | Bootstrap bearer and instance UUID, name, matching pool, protocol 1.0, capacity 1–4 and all five supported skills. Returns 201 with worker UUID and session token once. A reused instance or live name conflicts. |
 | `/internal/workers/{worker_id}/heartbeat` | Session bearer and `X-Worker-Instance` on this and subsequent calls. Send mode active, drain or offline and up to four active attempt IDs with generations. Returns only authorized IDs. |
 | `/internal/workers/{worker_id}/claim` | Typed dispatch, stream ID and reclamation flag. Returns execute with scoped work, defer for unresolved authority or ack for a resolved entry. |
-| `/internal/workers/{worker_id}/finish` | Attempt ID, generation and typed output or null for execution failure. Returns ack after disposition or defer when authority is absent. A lost response leaves the message pending. |
+| `/internal/workers/{worker_id}/finish` | Attempt ID, generation and typed output or null for execution failure. An optional `failure` accepts only `NETWORK_FAILURE`. The server checks the inference ledger. Returns ack after disposition or defer when authority is absent. A lost response leaves the message pending. |
 
 Invalid credentials return 403, malformed bodies or missing headers 422, and transaction conflicts 409. The [control-plane design](DISTRIBUTED_EXECUTION.md) explains how deferred entries are rechecked.
 
@@ -135,6 +135,16 @@ Invalid credentials return 403, malformed bodies or missing headers 422, and tra
 | POST `/internal/workers/{worker_id}/infer` | Distributed worker bearer and instance header. Accepts only the assigned `attempt_id` and `generation`. Returns a validated suggestion. No worker-supplied prompt, counters or model selection. |
 
 [Inference configuration](INFERENCE.md) is controlled at startup. Generation does not grant authority to commit a task. Use the existing finish path and lease.
+
+## Implemented recovery operations
+
+| Path under `/api/v1` | Contract |
+| --- | --- |
+| GET `/workflows/{workflow_id}/dead-letters` | Owner. Returns a list of terminal task failures with workflow and task IDs, node key, failure time, class, safe code, stop reason and ordered attempts. Foreign workflow returns 404. |
+| POST `/workflows/{workflow_id}/dead-letters/{task_id}/redelivery-draft` | Owner with CSRF and `Idempotency-Key`. Empty body. Only a FAILED run with an attempt or reassignment limit qualifies. Returns 201 for a new draft, 200 for the same key, 409 for an ineligible failure or 404 for a missing or foreign record. |
+| GET `/metrics/recovery` | Operator. Cumulative retry starts, average wait in ms, dead letters, distinct recovered workflows, recovery count, average reconciliation time in ms and attempt counts by failure class. Empty averages are null. |
+
+Redelivery copies the authored graph and limits into a new workflow. Review the entire draft before using the ordinary start endpoint. That explicit start runs the whole graph with a fresh allowance. No endpoint reopens a terminal run or modifies its accepted results. The [lifecycle](WORKFLOW_LIFECYCLE.md) defines the recovery events and timing.
 
 ## Full target contract
 

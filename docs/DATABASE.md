@@ -55,7 +55,13 @@ The [relay and claim design](DISTRIBUTED_EXECUTION.md) describes coordination. E
 
 ## Implemented in revision 0006
 
-Readiness requires `0006`. Workflows gain `use_inference` and nonnegative used and reserved token counters whose sum cannot exceed the workflow allowance. Existing rows retain zero usage. `inference_calls` records one row per attempt and try number, with at most two tries. A partial unique index protects the single active generation slot. `inference_cache` stores owner-scoped validated suggestions and indexed expirations. A downgrade refuses to discard active or historical inference work. See [accounting and cache semantics](INFERENCE.md).
+Workflows gain `use_inference` and nonnegative used and reserved token counters whose sum cannot exceed the workflow allowance. Existing rows retain zero usage. `inference_calls` records one row per attempt and try number, with at most two tries. A partial unique index protects the single active generation slot. `inference_cache` stores owner-scoped validated suggestions and indexed expirations. A downgrade refuses to discard active or historical inference work. See [accounting and cache semantics](INFERENCE.md).
+
+## Implemented in revision 0007
+
+Readiness requires `0007`. Each admitted workflow stores `retry_policy`. The task constraint requires `retry_at` exactly in RETRY_WAIT. Attempt rows carry `failure_class` and `stop_reason`. Dead letters join failed tasks to this history. The unique message step now includes generation. Legacy and standalone collaboration receipts use generation zero. Retry attempts retain distinct assignment chains and share the same message allowance. A downgrade refuses to discard retry policy or classified failure history.
+
+The [recovery procedure](WORKFLOW_LIFECYCLE.md) uses the committed graph, deadlines, context, counters and outbox directly.
 
 ## Proposed full schema
 

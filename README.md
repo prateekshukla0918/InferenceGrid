@@ -4,7 +4,7 @@
 
 InferenceGrid coordinates specialized agents through typed messages, a PostgreSQL registry and a versioned workspace. A local example reads two approved fixture files, checks each claim against the source and produces a report.
 
-**Phase 5 · Intelligent inference.** The six-task review can use a pinned local Ollama model or deterministic test agents. The custom scheduler and PostgreSQL accounting serve both local and distributed runs. Independent workers use Redis Streams and authenticated leases. See the [inference setup](docs/INFERENCE.md), [benchmark results](docs/BENCHMARKS.md) and [progress record](PROGRESS.md).
+**Phase 6 · Fault tolerance and workflow recovery.** The scheduler resumes active workflows from PostgreSQL, retries known transient failures and records final task failures. Run a six-task review with [local Ollama or test agents](docs/INFERENCE.md). Independent workers use Redis Streams and authenticated leases. See the [restart demonstration](docs/DEMO_WORKFLOW.md) and [verification record](PROGRESS.md).
 
 ## Run locally
 
@@ -43,7 +43,7 @@ IG_ENV=test uv run --locked python scripts/dag_benchmark.py
 uv run --locked python scripts/dag_smoke.py
 ```
 
-The [demonstration](docs/DEMO_WORKFLOW.md) includes success, controlled failure, cancellation and expansion. These commands create synthetic accounts and durable test records. The live smoke script writes to the database of the running server. Read the [benchmark methodology](docs/BENCHMARKS.md) and [restart limitations](docs/WORKFLOW_LIFECYCLE.md) before interpreting results.
+The [demonstration](docs/DEMO_WORKFLOW.md) includes success, controlled failure, cancellation and expansion. These commands create synthetic accounts and durable test records. The live smoke script writes to the database of the running server. Read the [benchmark methodology](docs/BENCHMARKS.md) and [retry and recovery procedure](docs/WORKFLOW_LIFECYCLE.md) before interpreting results.
 
 ### Run independent workers
 

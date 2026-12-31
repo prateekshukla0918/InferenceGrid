@@ -1,12 +1,12 @@
 # Workflow, task and attempt lifecycle
 
-State contract for the [scheduler](ARCHITECTURE.md). A workflow identifies one run, a task identifies one logical unit of work and an attempt identifies one physical execution. Phase 4 adds [distributed execution](DISTRIBUTED_EXECUTION.md). Phase 5 adds [inference accounting](INFERENCE.md). General retries and checkpoint restoration remain future work.
+State contract for the [scheduler](ARCHITECTURE.md). A workflow identifies one run, a task identifies one logical unit of work and an attempt identifies one physical execution. Phase 4 adds [distributed execution](DISTRIBUTED_EXECUTION.md). Phase 5 adds [inference accounting](INFERENCE.md). Phase 6 uses these committed rows as the recovery checkpoint.
 
 ### Current distributed profile
 
 The database clock governs all deadlines. READY inserts an outbox row. A valid claim closes it, increments the physical attempt ordinal to match the generation and binds an authenticated worker and lease. While the workflow and task are RUNNING, heartbeats may extend that same generation before expiry. A stale worker loses API access. Its unresolved lease must still expire.
 
-Cancellation closes waiting offers immediately. No further completion can pass the workflow lock after CANCELLING. The scheduler closes active attempts and marks the workflow CANCELLED. A workflow deadline takes precedence over a task timeout. A hard task deadline records TIMED_OUT. An earlier lease expiry records LOST. With allowance left, RUNNING → RETRY_WAIT → READY occurs within a single commit. RETRY_WAIT appears in events only. The replacement has a fresh dispatch, attempt and generation. Without allowance the task fails under the existing failure policy.
+Cancellation closes waiting offers immediately. No further completion can pass the workflow lock after CANCELLING. The scheduler closes active attempts and marks the workflow CANCELLED. A workflow deadline takes precedence over a task timeout. A hard task deadline records TIMED_OUT. An earlier lease expiry records LOST. If eligible, a lost lease has an immediate handoff through RETRY_WAIT. Other retryable failures persist in RETRY_WAIT until due. The replacement has a fresh dispatch, attempt and generation. Without allowance the task fails under the existing failure policy.
 
 A shutdown signal stops reads and drains active work with renewals. Failure to drain leaves lease expiry responsible for recovery. A late completion receives a deferred disposition and leaves the original Redis entry for inspection. Only committed result transactions mutate authoritative agent context or release successors.
 
@@ -14,11 +14,11 @@ The following tables are exhaustive. Every unlisted edge is invalid. A replay of
 
 ### Current local profile
 
-- `lifecycle.py` defines the allowed workflow, task and attempt edges. All listed workflow edges are enabled. Local tasks omit RETRY_WAIT and local attempts omit LOST. Each local claim allocates ordinal one and a generation. There are no automatic retries, leases or checkpoints. Only CREATED supports PATCH and DELETE.
+- `lifecycle.py` defines the transitions used in both profiles. Local attempts have no worker lease. A restart marks orphaned local attempts LOST and applies the same attempt cap. Only CREATED supports PATCH and DELETE.
 - The start key is scoped to the workflow. Replaying the same key with the same original ETag returns current status. Changing either after admission conflicts. Repeated cancellation returns current status without a second cancellation event.
 - The database clock after locking governs admission, claims and settlement. The workflow deadline begins when queued. The earlier of the workflow deadline, role timeout and node timeout caps each attempt. At equality authority expires. A late commit rolls back the proposed patch. A workflow timeout fails the run and cancels unfinished nodes. A task timeout closes TIMED_OUT and applies the failure policy.
-- On cancellation the owner takes the workflow lock, persists CANCELLING and closes waiting tasks. The post-commit signal cancels local coroutines. The supervisor drains them, closes running attempts and finalizes CANCELLED. Prior successes survive. A racing result that loses authority is rejected. Built-ins cooperate with cancellation. AsyncIO cancellation cannot forcibly terminate an unrelated external operation, a running thread or code that suppresses cancellation. The remote-worker grace policy below is deferred.
-- Graceful application shutdown closes unfinished runs with `LOCAL_INTERRUPTION` unless cancellation already won. An abrupt kill can leave QUEUED, RUNNING or CANCELLING rows with no live local supervisor. After confirming the original process has exited, inspect active state filters, deadlines, events and attempts. A stale run still consumes admission capacity. Its owner can cancel it in the restarted API and submit a fresh draft. A restart never infers success or automatically resumes work. Full recovery belongs to Phase 6.
+- On cancellation the owner takes the workflow lock, persists CANCELLING and closes waiting tasks. The post-commit signal cancels local coroutines. The supervisor drains them, closes running attempts and finalizes CANCELLED. Prior successes survive. A racing result that loses authority is rejected. Built-ins cooperate with cancellation. AsyncIO cancellation cannot forcibly terminate an unrelated external operation, a running thread or code that suppresses cancellation.
+- On API shutdown the supervisor drains local coroutines and leaves the checkpoint in PostgreSQL. A replacement supervisor resumes work. Keep one control plane per deployment and stop the original before starting its replacement.
 
 ## Workflow
 
@@ -32,7 +32,7 @@ The following tables are exhaustive. Every unlisted edge is invalid. A replay of
 | RUNNING | CANCELLING | Cancellation wins the workflow lock. Stop claims, expansion and new inference immediately. |
 | RUNNING | COMPLETED | All tasks succeeded, no pending expansion or active attempt remains and required final output passes its evidence checks. |
 | RUNNING | FAILED | Fatal invariant, deadline, fail-fast failure, invalid final output or exhausted independent branches with any failed task. Settle remaining tasks and attempts in the same transaction. |
-| CANCELLING | CANCELLED | Nonterminal work is cancelled and any running attempt is closed, including forced close after the grace period. |
+| CANCELLING | CANCELLED | The scheduler closes outstanding attempts and cancels unfinished work. |
 
 **Terminal** — COMPLETED, FAILED, CANCELLED. Restarting a terminal workflow requires a new workflow ID. No transition can leave a terminal state. A validation error before start leaves CREATED unchanged. A workflow cannot jump from QUEUED to COMPLETED.
 
@@ -51,40 +51,42 @@ New nodes begin PENDING. Persist each change and its causal event together.
 | RUNNING | RETRY_WAIT | A retryable attempt closes with remaining attempts and sufficient time. Persist next eligible time. |
 | RUNNING | FAILED | Permanent error, rejected output, attempts exhausted or insufficient retry window. |
 | RUNNING | CANCELLED | Cancellation or workflow shutdown closes the active attempt without accepting its output. |
-| RETRY_WAIT | READY | Due time reached, workflow still RUNNING, prerequisites satisfied and budget remains. Increment generation. |
-| RETRY_WAIT | FAILED | Retry becomes unaffordable or cannot fit before deadline. |
-| RETRY_WAIT | CANCELLED | Shutdown removes the retry timer. |
+| RETRY_WAIT | READY | Due time reached, workflow still RUNNING and prerequisites satisfied. Increment generation. Inference admission checks the remaining allowance again. |
+| RETRY_WAIT | CANCELLED | Owner cancellation, workflow timeout or fail-fast termination removes the timer. |
 
 **Terminal** — SUCCEEDED, FAILED, CANCELLED, SKIPPED. A READY task cannot succeed without a claim. A FAILED task cannot be reset. A lease expiry never moves a task directly from RUNNING to READY. Each successful task has a single result slot and winning attempt.
 
 ## Execution attempt
 
-Claiming immediately creates a RUNNING attempt with a unique ID, ordinal, worker incarnation, generation, lease expiry and hard attempt deadline. No attempt exists while waiting in a stream. Heartbeat renewal changes metadata only.
+Claiming creates a RUNNING attempt with a unique ID, ordinal, generation and hard deadline. Distributed claims also bind the worker incarnation and lease expiry. Prior attempts remain visible while a replacement waits. Heartbeat renewal changes metadata only.
 
 | From | To | Guard and corresponding task disposition |
 | --- | --- | --- |
 | RUNNING | SUCCEEDED | Current lease and generation, valid output, workflow RUNNING. Task succeeds. |
 | RUNNING | FAILED | Explicit provider, protocol or execution error. Classify to retry or permanently fail. |
-| RUNNING | TIMED_OUT | Attempt hard deadline reached before workflow deadline. Retry only if eligible. |
-| RUNNING | LOST | Lease expires before attempt deadline or worker relinquishes unresolved work. Retry only if eligible. |
+| RUNNING | TIMED_OUT | Hard task timeout before workflow expiry. Stop this task. |
+| RUNNING | LOST | Lease expires before the attempt deadline or a local supervisor disappears. Retry only if eligible. |
 | RUNNING | CANCELLED | Workflow cancellation, deadline or fail-fast shutdown revokes authority. Cancel task. |
 
 **Terminal** — SUCCEEDED, FAILED, TIMED_OUT, LOST, CANCELLED. A late result for LOST, even if otherwise correct, is fenced out. A subsequent try has a different attempt ID. A failed provider call followed by successful fallback can still belong to a single SUCCEEDED attempt.
 
-## Target policy and race resolution
+## Failure policy and retry timing
 
-The following target extends the distributed profile with recovery policies. Today the scheduler uses six-second leases, immediate bounded reissue for loss only and cancellation on the next scheduler pass. Revoking an attempt closes its open token reservation once. General retry schedules and checkpoint journals remain deferred.
+Admission stores the API's `IG_RETRY` policy on the workflow. The default is `{"max_attempts":3,"max_delay_seconds":30}`. The attempt limit is 1–8 including the first execution. The delay cap is positive and at most 120 seconds. For failed ordinal `n`, choose a random delay between 80% and 100% of `min(2^n, max_delay_seconds)` seconds. Store the resulting PostgreSQL timestamp once. Reconfiguring the API cannot resample it. Lease loss also honors `IG_REASSIGNMENTS` and keeps its immediate handoff.
 
-- **Dependency rule.** Edges are mandatory AND dependencies. A join cannot run on partial input. In the default `fail_fast` policy, a permanent task failure marks blocked descendants SKIPPED, cancels other unfinished work, closes active attempts and sets FAILED. In explicit `continue_independent` mode, skip the blocked descendants, run unrelated branches and mark the workflow FAILED when all settle. Expose successful partial artifacts with their status, never as a completed report.
-- **Retry schedule.** Default three attempts total per task, including the first. For failed ordinal `n` choose seeded full jitter in `[0, min(30, 2^(n-1))]` seconds, honor a longer provider retry hint, then persist the sampled due time. Allow temporary transport errors, overload, attempt timeouts and lost workers. Deny schema errors, forbidden tools, invalid evidence, exhausted budgets and uncertain non-idempotent effects. Admission requires time for a useful retry within the remaining deadline. Every retry spends the same workflow budget.
-- **Time.** Database time after locking governs decisions. Start the 600 s workflow limit at QUEUED. An attempt ends by the earlier of 120 s from claim and the workflow deadline. A renewable 30 s lease never extends a hard deadline. A provider receives a shorter bounded timeout. On evaluation prioritize committed cancellation, then elapsed workflow deadline, then attempt timeout, then lease expiry, before accepting results. At equality the deadline has elapsed. A workflow deadline produces FAILED with `DEADLINE_EXCEEDED` and cancels unfinished work.
-- **Cancellation.** Under the workflow lock set CANCELLING and revoke result and renewal rights. Cancel waiting work immediately. Signal workers to stop and discard late output. Close active attempts when workers confirm or after at most 10 s, whichever comes first. The sweep finishes CANCELLED even if Redis is unavailable. Keep earlier committed results for audit. A terminal decision that committed first wins. Repeated cancel on CANCELLING or CANCELLED returns current status. Reject cancellation of COMPLETED or FAILED.
-- **Serialization.** Use short PostgreSQL transactions. Lock workflow first, then affected tasks in ID order, attempts, worker and associated records in a consistent order. Re-read state, generation, active attempt ID, worker incarnation, lease and expected revision after locks. A zero-row conditional update is a conflict, never implicit success. Commit outcome, slot release, budget settlement, events and any generated dispatch intent together. No network or model call holds these locks.
-- **Ambiguous success.** If the commit response is lost, look up the same attempt and canonical result digest. An identical accepted result yields the existing receipt. A different digest or old attempt cannot overwrite the winner. Acknowledge only after a durable disposition. This guarantee covers database effects. Repeated external requests require separate idempotency.
+- **Transient** — Known connection failures, provider unavailability, overload, a busy inference slot and interrupted local execution can retry. A provider timeout has an uncertain outcome. After the existing bounded fallback opportunity, it closes with `UNCERTAIN_PROVIDER_OUTCOME` and no further automatic task replay.
+- **Permanent** — Invalid results, forbidden operations, unsupported capabilities, invalid assignments and unclassified errors stop immediately. Admission rejects malformed definitions before any attempt exists.
+- **Termination** — Cancellation, deadline expiry, exhausted tokens and usage overruns stop execution. A retry must be due before the workflow deadline. Claims and publication recheck the deadline. Each model call must pass atomic budget admission. A lost response or revoked open reservation costs the full reservation once.
 
-## Planned distributed restart procedure
+A waiting task keeps its children blocked and releases its execution slot. At final failure, the failed task and its attempt history form the [dead letter](API.md). Both policies skip blocked descendants. The default `fail_fast` cancels other unfinished work. With `continue_independent`, unrelated branches can finish before the workflow fails. The owner may create a fresh draft after retry exhaustion. Previously accepted results and charges remain on the original run.
 
-1. A restarted worker registers a fresh incarnation. It cannot renew another incarnation's leases. The reconciler inspects pending deliveries and independently scans expired database leases. Treat a stale heartbeat as a warning until lease expiry.
-2. A restarted orchestrator reads current rows, the latest consistent checkpoint revision and later events. Current rows win. Recompute ready sets, remaining bounds, due retries, cancellation grace and terminal predicates under lock. Never reset a counter or infer success from an acknowledgement.
-3. Republish missing READY generations from [durable dispatch records](DATABASE.md). Leave live attempts alone. Close expired ones once, accounting conservatively for unknown provider usage. Ignore stale stream entries after confirming durable state.
-4. Repeat reconciliation after any crash. Validate with duplicate claims, completion before lost acknowledgement, parallel parent completion, cancellation versus success, timer restart and Redis loss. These tests are planned for P3–P6.
+## Restart procedure
+
+1. Bring up PostgreSQL at the current schema. Use the original execution backend, pool and approved provider configuration. For distributed execution restore Redis and the worker credentials. Start one API. A worker whose session became stale must register a new incarnation.
+2. For active workflows in that profile, lock each workflow, honor cancellation and expired deadlines, recount task states and recompute pending dependencies from persisted edges and successful parents. Execution specs, generated branches, accepted results, context and token counters stay in place. The local supervisor rebuilds its heap from READY rows.
+3. The distributed sweep respects current leases and processes expired attempts through the existing loss path. A live remote attempt retains its reservation until settlement or revocation. An orphaned local invocation loses its authority. The closer charges unresolved calls conservatively. Already settled usage remains intact.
+4. Promote due retries under the workflow lock. Preserve existing dispatch IDs, recreate missing READY intents and let the relay reconcile expired holds and unclaimed publications. Redis stream loss can cause another delivery. Attempt generation, the single live attempt constraint and the winning result transaction prevent a second accepted result.
+
+Inspect `workflow.recovered`, `retry.scheduled`, `retry.started` and `task.dead_lettered` in the event feed. Recovery duration covers the reconciliation transaction's work up to recording the event. Retry wait spans the previous attempt's close through the next claim, including queue delay. See the [process restart observation](DEMO_WORKFLOW.md).
+
+Recovery requires intact PostgreSQL state and enough time and capacity before the deadline. The checkpoint covers database effects. It cannot undo or prove the outcome of an external action. New side-effecting tools need their own idempotency or reconciliation contract before automatic replay.

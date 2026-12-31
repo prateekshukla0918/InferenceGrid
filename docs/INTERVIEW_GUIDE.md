@@ -1,5 +1,17 @@
 # Interview guide
 
+## Phase 6 implementation questions
+
+**What is the checkpoint?** Each commit already records the graph, successful parents, result winners, context, attempts, token ledger and dispatch intent. Rebuild derived counts under the workflow lock. A second serialized graph would require its own consistency rules.
+
+**What if the API dies while a worker is running?** The worker may outlive the controller. Honor its lease and permit renewal by the same live session. A replacement receives a new generation only after the old attempt has closed. In the [restart demonstration](DEMO_WORKFLOW.md), the original attempt renewed and won.
+
+**Why persist a retry timestamp?** An in-memory timer disappears during restart. Persist the sampled backoff with the failure. A due check under the same workflow lock creates the next READY generation once. The task stays unfinished and blocks its joins during the wait.
+
+**Why can a failed inference consume tokens?** The model may have generated a response before the connection failed. Unknown usage consumes the full reservation once. Each new call must qualify against the remaining allowance. External effects need independent idempotency.
+
+**Can an operator reopen a failed workflow?** Terminal states are immutable. After transient retry exhaustion, an authenticated owner can request a new draft and explicitly start it. The old evidence and charges remain available for inspection.
+
 ## Phase 5 implementation questions
 
 **What does the model decide?** It extracts a component and dependency version and proposes a way to measure performance. Even a schema-valid extraction can be wrong. The host binds the actual file lines and the verifier recomputes their meaning. The performance hypothesis and measurement suggestion remain unresolved.
@@ -42,7 +54,7 @@
 
 **What does AsyncIO contribute?** A coroutine yields at an await so another can make progress. Database waits, controlled delays and threaded file reads can overlap. CPU-bound Python does not automatically run on several cores. The process semaphore applies backpressure before creating an invocation. A separate workflow limit bounds each run. The test barrier verifies overlap without assumptions about elapsed time.
 
-**Why distinguish tasks and attempts?** A task is the logical request. An attempt is a timed claim with its own identity, generation and disposition. A waiting task has zero attempts. Local execution allows one. A deferred winner reference and unique indexes keep two physical executions from both becoming authoritative.
+**Why distinguish tasks and attempts?** A task is the logical request. An attempt is a timed claim with its own identity, generation and disposition. An initial wait precedes any claim. A retry wait preserves past attempts. A deferred winner reference and unique indexes keep two physical executions from both becoming authoritative.
 
 **Where are the transaction boundaries?** Admission commits frozen specifications and dependencies before dispatch. Claims commit before executing user work. A fresh transaction checks the same live generation and deadline, writes results and context and releases children. No long-lived agent invocation holds a database session. The browser reads the committed event sequence.
 

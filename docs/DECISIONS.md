@@ -171,3 +171,11 @@ Accepted for Phase 4. Extends ADR-015 and ADR-016. The Phase 3 heap and process-
 - **Consistency** — Persist READY and dispatch intent together. Publish after commit and reconcile by generation. Stage computation outside the database and materialize agent protocol receipts only inside fenced acceptance. A lost attempt retains diagnostic lifecycle events without granting it an authoritative context entry.
 - **Cost** — Extra HTTP traffic and serialized control transactions bound throughput. The relay scans a bounded set of ready tasks. A single local bearer bootstrap and loopback transport require a trusted host. No global priority or exactly-once external effect is promised.
 - **Revisit** — Reconsider the lock, session distribution, worker isolation and scheduling topology before allowing multiple control planes or mutually untrusted hosts. Generalized retry and checkpoint policy remain deferred.
+
+## ADR-018 · Control-plane inference and transactional cache
+
+Accepted for Phase 5. Independent workers share one small local model host. The API owns a startup catalog of pinned revisions and one asynchronous generation slot. Workers identify the attempt and generation. The API reconstructs the prompt and applies the [routing and accounting policy](INFERENCE.md).
+
+- **Consistency** — Reserve under the workflow lock, release it during generation and recheck authority before settlement. PostgreSQL can commit the usage record and owner-scoped cache entry together. Keeping this cache in Redis would need a separate protocol to prevent publication after revocation.
+- **Cost** — One slot limits throughput. Conservative charges can exhaust a budget when the provider omits usage. Catalog changes require restarting the API. The design assumes trusted local services and one control plane.
+- **Revisit** — Measure queue delay and memory before increasing parallelism. Native batching needs per-request output, cancellation and usage semantics. Multiple controllers would also need coordinated admission and model health state.

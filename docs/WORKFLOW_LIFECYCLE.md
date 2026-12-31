@@ -1,6 +1,6 @@
 # Workflow, task and attempt lifecycle
 
-State contract for the [scheduler](ARCHITECTURE.md). A workflow identifies one run, a task identifies one logical unit of work and an attempt identifies one physical execution. Phase 4 adds [distributed execution](DISTRIBUTED_EXECUTION.md). General retries, checkpoint restoration and inference accounting remain future work.
+State contract for the [scheduler](ARCHITECTURE.md). A workflow identifies one run, a task identifies one logical unit of work and an attempt identifies one physical execution. Phase 4 adds [distributed execution](DISTRIBUTED_EXECUTION.md). Phase 5 adds [inference accounting](INFERENCE.md). General retries and checkpoint restoration remain future work.
 
 ### Current distributed profile
 
@@ -73,7 +73,7 @@ Claiming immediately creates a RUNNING attempt with a unique ID, ordinal, worker
 
 ## Target policy and race resolution
 
-The following target includes Phase 5–6 work. The current distributed profile above uses six-second leases, immediate bounded reissue for loss only and cancellation on the next scheduler pass. There is no generalized retry schedule, checkpoint journal or provider usage settlement.
+The following target extends the distributed profile with recovery policies. Today the scheduler uses six-second leases, immediate bounded reissue for loss only and cancellation on the next scheduler pass. Revoking an attempt closes its open token reservation once. General retry schedules and checkpoint journals remain deferred.
 
 - **Dependency rule.** Edges are mandatory AND dependencies. A join cannot run on partial input. In the default `fail_fast` policy, a permanent task failure marks blocked descendants SKIPPED, cancels other unfinished work, closes active attempts and sets FAILED. In explicit `continue_independent` mode, skip the blocked descendants, run unrelated branches and mark the workflow FAILED when all settle. Expose successful partial artifacts with their status, never as a completed report.
 - **Retry schedule.** Default three attempts total per task, including the first. For failed ordinal `n` choose seeded full jitter in `[0, min(30, 2^(n-1))]` seconds, honor a longer provider retry hint, then persist the sampled due time. Allow temporary transport errors, overload, attempt timeouts and lost workers. Deny schema errors, forbidden tools, invalid evidence, exhausted budgets and uncertain non-idempotent effects. Admission requires time for a useful retry within the remaining deadline. Every retry spends the same workflow budget.

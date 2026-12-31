@@ -1,5 +1,17 @@
 # Interview guide
 
+## Phase 5 implementation questions
+
+**What does the model decide?** It extracts a component and dependency version and proposes a way to measure performance. Even a schema-valid extraction can be wrong. The host binds the actual file lines and the verifier recomputes their meaning. The performance hypothesis and measurement suggestion remain unresolved.
+
+**How is a model chosen?** Check the configured provider, installed digest, capability, context and memory. Rank survivors using configured latency and cost, with the tag as a stable tie-breaker. Persist each candidate's reason. A transient failure permits one other eligible revision in the same mode if the deadline and budget allow.
+
+**What if the lease expires during generation?** PostgreSQL reserves a bounded amount under the workflow lock. Generation runs outside the transaction. Settlement rechecks worker, attempt, generation and lease. Revocation charges an ambiguous call once. A late result cannot populate the cache or change the accepted context. A current completion must match the digest of the validated result.
+
+**What does a hit save?** The cache stores validated model output under the owner and a digest of the exact request and configuration. Reusing that output still requires authorization, new citations and evidence checks. The [three measured pairs](BENCHMARKS.md) saved 149 reported tokens per repeat. A larger prompt, another owner or a new model revision can change the result.
+
+**Why serialize requests?** One generation slot shared by the API bounds memory pressure from independent workers. The chosen generation endpoint gives us one result and one usage record per call. Native batching is deferred until individual outputs, charges and cancellation can be kept separate.
+
 ## Phase 4 implementation questions
 
 **Why add a broker if PostgreSQL owns the graph?** The scheduler produces ready task references. Redis wakes competing consumers with free slots. PostgreSQL checks whether each delivery can become an attempt. Rebuilding broker entries does not require inventing workflow state.
@@ -66,7 +78,7 @@
 
 **What does verification establish?** The verifier checks the workflow, snapshot, file, line, digest and claim semantics against the bytes. A declared version is observable. Inferring a live deployment would require different evidence. A missing citation stays unresolved even if the claim sounds plausible.
 
-**How would a model change this design?** Current handlers use rules and the provider test double echoes text. A future model would generate uncertain outputs with latency and budget costs. The host must keep validating schemas, evidence and permissions independently of the model.
+**Why keep a deterministic adapter?** The Phase 2 handlers provide a repeatable baseline. Phase 5 can exercise the same execution and evidence contracts with either simulated responses in CI or a separately measured local model.
 
 **Why build the core independently?** Explicit selection, transactional receipts and concurrency policies let each invariant be tested against PostgreSQL. The cost is maintaining those contracts ourselves. Nanda Town supplied conceptual inspiration for capability-based cooperation. There is no claim of protocol compatibility or connection to it.
 

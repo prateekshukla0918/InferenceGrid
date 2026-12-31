@@ -2,7 +2,7 @@
 
 ## Implemented accounts and drafts
 
-The implementation sections describe the running API through Phase 4. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
+The implementation sections describe the running API through Phase 5. Paths are relative to `/api/v1`. Generated documentation is available at `/docs` and `/openapi.json` outside this prefix. The full target contract below includes later phases.
 
 | Method and path | Request and authorization | Response |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ All paths in this table sit under `/api/v1/workflows`. Every lookup uses the ses
 | --- | --- |
 | POST `/validate` | Send the complete draft. Returns 200 with `valid`, topological `ordered_keys` and `effective_limits`. Does not create a workflow. Invalid graph, inputs, capabilities or budget return 422. |
 | POST `/{workflow_id}/start` | Empty body, `Idempotency-Key` and quoted `If-Match`. Initial 202 returns QUEUED detail. Identical replay returns 200 with current detail. Conflicting command 409, stale draft 412, missing revision 428, active capacity 429. |
-| GET `/{workflow_id}` | 200 status and ETag. Includes `counts_by_state`, `generated_count`, `event_seq`, queued, started, cancellation and finish times, deadline and error code. No model tokens are spent or reserved. |
+| GET `/{workflow_id}` | 200 status and ETag. Includes `counts_by_state`, `generated_count`, `event_seq`, queued, started, cancellation and finish times, deadline and error code. Includes `tokens_reserved` and `tokens_used`. |
 | GET `/{workflow_id}/tasks` | Ascending task UUID with optional exclusive UUID `after`. Each item includes node key, agent, capability, dependencies, remaining count, priority, state, revision, timing, attempt count, safe error and accepted result. |
 | GET `/{workflow_id}/tasks/{task_id}` | A single owned task, 404 for a key from another workflow. |
 | GET `/{workflow_id}/tasks/{task_id}/attempts` | Ascending ordinal with exclusive integer `after`. Includes generation, revision, state, timing, deadline and safe failure code. A waiting node has no attempt. |
@@ -94,7 +94,7 @@ Lists use `limit` 1–100, default 25, and `{items,next_after}`. Use the last re
 
 ### Executable inputs
 
-Keep the draft node schema and pass a current owner agent UUID. `limits.concurrency` is 1–4, default 2. `timeout_seconds` is 1–120 on each node, default 120, capped by the agent timeout and the workflow limit of 1–600 seconds. Only `provider_mode=test` runs locally. All inputs may omit `snapshot_id` or use `fixture-v1` or the current bundled fixture digest. No arbitrary paths or checkout instructions are accepted.
+Keep the draft node schema and pass a current owner agent UUID. `limits.concurrency` is 1–4, default 2. `timeout_seconds` is 1–120 on each node, default 120, capped by the agent timeout and the workflow limit of 1–600 seconds. Use `provider_mode=test` or `provider_mode=ollama` with an approved local model. All inputs may omit `snapshot_id` or use `fixture-v1` or the current bundled fixture digest. No arbitrary paths or checkout instructions are accepted.
 
 - `workflow.plan` takes a nonblank `question` and optional `goal` and `expand`. A graph may have one root planner. Expansion may request distinct `architecture`, `dependencies` and `performance` topics.
 - `analysis.text` accepts optional `topic` and `claim`. `repository.inventory` additionally requires that registered capability. Analysis and verification require `fixture.read`. Independent analysis roots and disconnected components are supported.
@@ -102,7 +102,7 @@ Keep the draft node schema and pass a current owner agent UUID. `limits.concurre
 
 ## Implemented distributed operations
 
-Distributed mode adds three operator reads to the 28 public operations. A signed session with the PostgreSQL `operator` role is required. Registration of ordinary users always grants `owner`. No public role promotion exists.
+Distributed mode adds three operator reads alongside the shared routes. A signed session with the PostgreSQL `operator` role is required. Registration of ordinary users always grants `owner`. No public role promotion exists.
 
 | Method and path | Result |
 | --- | --- |
@@ -110,7 +110,7 @@ Distributed mode adds three operator reads to the 28 public operations. A signed
 | GET `/workers/{worker_id}` | Same record or 404. |
 | GET `/metrics/queues` | Broker status, backlog and pending when reachable, registered, available, busy and stale workers, active and free slots, open offers, failures, repeats, expired leases and replacement generations. Cumulative counts include historical rows. |
 
-Owners still use the existing workflow endpoints with unchanged cookie and CSRF rules. Attempt views include nullable `worker_id`, `dispatch_id`, `stream_id`, `renewed_at` and `lease_until`. Workflow events include generation, acquisition metadata and duration where applicable. Foreign reads return 404. `/health/live` reports process availability. `/health/ready` requires revision `0005` and adds a Redis PING only in distributed mode. No available workers can coexist with a ready API.
+Owners still use the existing workflow endpoints with unchanged cookie and CSRF rules. Attempt views include nullable `worker_id`, `dispatch_id`, `stream_id`, `renewed_at` and `lease_until`. Workflow events include generation, acquisition metadata and duration where applicable. Foreign reads return 404. `/health/live` reports process availability. `/health/ready` requires revision `0006` and adds a Redis PING only in distributed mode. No available workers can coexist with a ready API.
 
 ### Private HTTP on the loopback API
 
@@ -124,6 +124,17 @@ These POST routes are registered only for distributed execution and omitted from
 | `/internal/workers/{worker_id}/finish` | Attempt ID, generation and typed output or null for execution failure. Returns ack after disposition or defer when authority is absent. A lost response leaves the message pending. |
 
 Invalid credentials return 403, malformed bodies or missing headers 422, and transaction conflicts 409. The [control-plane design](DISTRIBUTED_EXECUTION.md) explains how deferred entries are rechecked.
+
+## Implemented inference operations
+
+| Path under `/api/v1` | Access and behavior |
+| --- | --- |
+| GET `/models` | Operator. Configured model metadata and current health, including disabled, missing and revision mismatch. |
+| GET `/workflows/{workflow_id}/inference` | Owner. Ordered calls with attempt, generation, model revision, routing reasons, timing, cache and token accounting. A foreign workflow returns 404. |
+| GET `/metrics/inference` | Operator. Cumulative counts, hits, failures, active reservations, charges and mean successful generation latency by mode, tag and revision. |
+| POST `/internal/workers/{worker_id}/infer` | Distributed worker bearer and instance header. Accepts only the assigned `attempt_id` and `generation`. Returns a validated suggestion. No worker-supplied prompt, counters or model selection. |
+
+[Inference configuration](INFERENCE.md) is controlled at startup. Generation does not grant authority to commit a task. Use the existing finish path and lease.
 
 ## Full target contract
 
@@ -248,7 +259,7 @@ Example response to the first accepted start, with an illustrative server clock.
 
 A 409 on a transiently full worker is not permission to discard work. Leave it pending. Acknowledge only a durable outcome or a confirmed obsolete delivery. Expired reservations are reconciled by the server.
 
-## Models and observability
+## Proposed extended model management and observability
 
 `ModelInput = {provider, name, revision, adapter_ref, capabilities, context_tokens, max_output_tokens, priority, policy}`. Validate against approved adapters, positive limits, known capability schema and local data policy. `ModelView` exposes only `id, provider, name, revision, capabilities, context_tokens, max_output_tokens, health, checked_at`.
 

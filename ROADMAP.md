@@ -1,6 +1,6 @@
 # Development roadmap
 
-Phases 0–4 cover architecture, the authenticated backend, agent collaboration, DAG execution and [distributed workers](docs/DISTRIBUTED_EXECUTION.md). See [verification and delivery status](PROGRESS.md) for publication and CI results. Phases 5–9 remain planned. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
+Phases 0–5 cover architecture, the authenticated backend, agent collaboration, DAG execution, [distributed workers](docs/DISTRIBUTED_EXECUTION.md) and [local inference](docs/INFERENCE.md). See [verification and delivery status](PROGRESS.md) for publication and CI results. Phases 6–9 remain planned. Requirement IDs identify primary ownership in [REQUIREMENTS.md](docs/REQUIREMENTS.md). Later phases continue to test earlier obligations. Advanced and future columns are unscheduled.
 
 ## Phase 0 · Architecture and project initialization
 

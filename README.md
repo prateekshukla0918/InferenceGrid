@@ -4,7 +4,7 @@
 
 InferenceGrid coordinates specialized agents through typed messages, a PostgreSQL registry and a versioned workspace. A local example reads two approved fixture files, checks each claim against the source and produces a report.
 
-**Phase 4 · Distributed execution.** Run the six-task review locally or across independent workers. Both modes use the custom DAG scheduler, PostgreSQL and deterministic agents. Distributed mode adds Redis Streams, authenticated worker sessions and fenced leases. See the [design](docs/DISTRIBUTED_EXECUTION.md), [progress](PROGRESS.md) and [roadmap](ROADMAP.md).
+**Phase 5 · Intelligent inference.** The six-task review can use a pinned local Ollama model or deterministic test agents. The custom scheduler and PostgreSQL accounting serve both local and distributed runs. Independent workers use Redis Streams and authenticated leases. See the [inference setup](docs/INFERENCE.md), [benchmark results](docs/BENCHMARKS.md) and [progress record](PROGRESS.md).
 
 ## Run locally
 
@@ -116,7 +116,7 @@ The [architecture diagrams](docs/ARCHITECTURE.md) show the proposed control, dat
 | Control plane | Python 3.12, FastAPI, Pydantic, Uvicorn and AsyncIO |
 | Scheduling and agents | Kahn validation, a ready heap, durable joins, bounded AsyncIO execution and typed agent messages |
 | Storage and dispatch | PostgreSQL 17, SQLAlchemy, Alembic, transactional outbox and Redis Streams |
-| Inference | Test-only echo adapter today, local model inference planned for Phase 5 |
+| Inference | Async Ollama and fixture adapters, capability routing, token reservations and scoped caching |
 | Dashboard | React, TypeScript, Vite, pnpm and WebSockets with REST replay |
 | Development | uv, Ruff, mypy, pytest, native services or optional Docker Compose |
 | Operations | Structured logs, correlation IDs, metrics and trace context with optional OpenTelemetry export |

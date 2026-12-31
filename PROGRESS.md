@@ -6,6 +6,20 @@ Started from synchronized `c1c9ce1`. All 134 existing tests passed before edits.
 
 1. **Provider and registry** — Added a configuration-backed allowlist, revision health checks, resource and capability filters, latency and cost ordering, structured responses and an async loopback Ollama adapter. All 40 unit tests and static checks passed. A private Ollama instance with Qwen2.5 0.5B Q4_K_M returned both fixture declarations and a measurement suggestion in direct probes. These probes precede workflow integration. Next, enforce reservations, ownership and execution fences around each call.
 2. **Accounting and worker integration** — `cc1bf66` passed [hosted verification](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52775080075). Both databases reached `0006` without drift. All 41 unit and 107 integration tests, formatting, lint, strict typing, documentation and locked audit passed. A live pilot exposed an early flush while a sibling held a reservation. Corrected the winner transition and repeated the two-worker review with three real calls, 149 reported tokens and three subsequent cache hits. Next, verify the published runtime and measure fresh pairs.
+3. **Publication and live verification** — `bfb6326` added the transactional ledger and `31882c4` integrated workers and authenticated reads. The combined milestone passed [all 14 hosted steps](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52776632035). The final milestone publishes the reproducible benchmark, raw samples, operating instructions and verification record.
+
+### Phase 5 verification record · 31 December 2026
+
+- **Local checks** — 148 tests passed, including all 134 original cases, with 41 unit and 107 integration tests. The added cases cover model selection, isolation, provider failures, fallback, budget enforcement, two independent workers, cancellation and lease loss. Locked sync, Ruff, strict mypy, documentation checks and dependency audit passed. Development and test PostgreSQL are at `0006` without drift.
+- **Real inference** — With caching off, the authenticated two-worker review `da26ad1b-1485-4123-a4ed-424b8a8bd117` completed three local Ollama calls and reported 149 tokens. A second owner received 404 for the ledger. Operator access returned 403 for an ordinary owner. The verifier checked `ledger-reader` and PostgreSQL `17` from the fixture independently. No performance guarantee was verified.
+- **Measurement** — Three [paired reviews](docs/BENCHMARKS.md) on an 8 GiB M3 reduced median elapsed time from 771.092 to 503.001 ms. Each repeated review used three cache hits and zero new tokens. The [setup guide](docs/INFERENCE.md) pins the Qwen2.5 0.5B Q4_K_M digest. Hosted checks use deterministic adapters and require no model download.
+- **Publication** — Use `git log --oneline c1c9ce1..HEAD` to identify the closing benchmark commit and match it to the [hosted workflow history](https://github.com/prateekshukla0918/InferenceGrid/actions/workflows/backend.yml). Compare `git rev-parse HEAD origin/main` with `git ls-remote origin refs/heads/main`.
+
+### Limits and next work
+
+One trusted control plane gates one generation at a time. Caching is opt-in for approved fixture requests. Model preferences are configured estimates. Only one revision was downloaded, so fallback was verified with test adapters. Unknown usage incurs the full reservation. [ADR-018](docs/DECISIONS.md) explains the trade-offs and deferred native batching.
+
+Stop at Phase 5. Recovery of stranded reservations, persistent retries and checkpoint reconciliation remain planned for [Phase 6](ROADMAP.md). No Phase 6 work has started.
 
 ## Phase 4 · Distributed execution
 

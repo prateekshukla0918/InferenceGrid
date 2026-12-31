@@ -178,7 +178,9 @@ Start with one homogeneous stream and one execution group. A unique consumer per
 
 Use proposed starting bounds of 32 tasks per workflow, four active workflows and at most twice the healthy pool's slots in outstanding published or reserved dispatches. Serialize relay admission per pool, reconcile outstanding keys against PostgreSQL and throttle duplicates. Pause publishing with no capacity. Bound stream retention by trimming acknowledged history behind the oldest pending and unread positions. Reject new starts at the active-run limit with a retry hint. Draining workers stop reading, keep renewing current leases during a bounded grace period and relinquish unfinished work through the same recovery path.
 
-## Inference request routing
+## Proposed extended inference request routing
+
+The [implemented engine](INFERENCE.md) centralizes Ollama access and cache settlement in the control plane. The diagram below describes a broader future interface.
 
 ```mermaid
 flowchart TD

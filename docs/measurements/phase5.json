@@ -1,0 +1,117 @@
+{
+  "ollama": "0.40.22",
+  "model": "qwen2.5:0.5b",
+  "digest": "a8b0c51577010a279d933d14c2a8ab4b268079d44c5c8830c0a93900f1827c67",
+  "runtime_bytes": 456361245,
+  "quantization": "Q4_K_M",
+  "python": "3.12.16",
+  "workers": 2,
+  "runs": [
+    {
+      "workflow": "61fd9a94-c2ba-4a82-a628-65b2af3c88e2",
+      "cache": "miss",
+      "elapsed_ms": 721.278,
+      "provider_ms": 357,
+      "input_tokens": 107,
+      "output_tokens": 42,
+      "charged": 149,
+      "verified": [
+        "Declared PostgreSQL version is 17.",
+        "Declared component is ledger-reader."
+      ],
+      "unresolved": [
+        "The fixture establishes a performance guarantee.",
+        "Perform a quick test with a small sample size to measure the reliability of the fixture."
+      ]
+    },
+    {
+      "workflow": "0ab580eb-8915-4a00-84ec-ef4cb0c982d8",
+      "cache": "hit",
+      "elapsed_ms": 503.001,
+      "provider_ms": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "charged": 0,
+      "verified": [
+        "Declared PostgreSQL version is 17.",
+        "Declared component is ledger-reader."
+      ],
+      "unresolved": [
+        "The fixture establishes a performance guarantee.",
+        "Perform a quick test with a small sample size to measure the reliability of the fixture."
+      ]
+    },
+    {
+      "workflow": "5d48bde4-cb63-4ac4-9f1e-c0022f1a8f79",
+      "cache": "miss",
+      "elapsed_ms": 771.092,
+      "provider_ms": 365,
+      "input_tokens": 107,
+      "output_tokens": 42,
+      "charged": 149,
+      "verified": [
+        "Declared PostgreSQL version is 17.",
+        "Declared component is ledger-reader."
+      ],
+      "unresolved": [
+        "The fixture establishes a performance guarantee.",
+        "Perform a quick test with a small sample size to measure the reliability of the fixture."
+      ]
+    },
+    {
+      "workflow": "27eabc7a-173b-423e-b6a6-9779c1012d2a",
+      "cache": "hit",
+      "elapsed_ms": 575.057,
+      "provider_ms": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "charged": 0,
+      "verified": [
+        "Declared PostgreSQL version is 17.",
+        "Declared component is ledger-reader."
+      ],
+      "unresolved": [
+        "The fixture establishes a performance guarantee.",
+        "Perform a quick test with a small sample size to measure the reliability of the fixture."
+      ]
+    },
+    {
+      "workflow": "5b6af298-44c5-4f34-ad97-07c46fd1d9f0",
+      "cache": "miss",
+      "elapsed_ms": 807.455,
+      "provider_ms": 378,
+      "input_tokens": 107,
+      "output_tokens": 42,
+      "charged": 149,
+      "verified": [
+        "Declared PostgreSQL version is 17.",
+        "Declared component is ledger-reader."
+      ],
+      "unresolved": [
+        "The fixture establishes a performance guarantee.",
+        "Perform a quick test with a small sample size to measure the reliability of the fixture."
+      ]
+    },
+    {
+      "workflow": "ea4d5cea-5f37-4e89-a08e-29d4e880e39f",
+      "cache": "hit",
+      "elapsed_ms": 476.332,
+      "provider_ms": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "charged": 0,
+      "verified": [
+        "Declared PostgreSQL version is 17.",
+        "Declared component is ledger-reader."
+      ],
+      "unresolved": [
+        "The fixture establishes a performance guarantee.",
+        "Perform a quick test with a small sample size to measure the reliability of the fixture."
+      ]
+    }
+  ],
+  "medians_ms": {
+    "hit": 503.001,
+    "miss": 771.092
+  }
+}

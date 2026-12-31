@@ -44,7 +44,7 @@ Use `alembic upgrade head` through the locked environment. Downgrading revision 
 
 ## Implemented in revision 0005
 
-Readiness expects `0005`. The migration preserves local rows with nullable distributed fields. The isolated migration test carries a winning attempt, task result and prior context revision through a populated upgrade, downgrade and re-upgrade. Downgrade refuses distributed history.
+The migration preserves local rows with nullable distributed fields. The isolated migration test carries a winning attempt, task result and prior context revision through a populated upgrade, downgrade and re-upgrade. Downgrade refuses distributed history.
 
 - `workflows.dispatch_pool` binds admission to a pool. Null keeps the local path.
 - `workers` stores name, unique process instance, pool, registration and heartbeat timestamps, session digest, capabilities, protocol, state and bounded capacity. A partial unique index protects live names per pool. Active workload is counted from running attempts.
@@ -52,6 +52,10 @@ Readiness expects `0005`. The migration preserves local rows with nullable distr
 - `execution_attempts` gains worker and composite dispatch references, stream ID, input revision, renewal and expiry. A lease cannot exceed its hard deadline. Indexed live attempts drive capacity and expiry. The existing uniqueness guards still allow only one winner per logical task. A LOST attempt remains available for audit.
 
 The [relay and claim design](DISTRIBUTED_EXECUTION.md) describes coordination. Existing sequenced events carry generation, lease acquisition, expiry, ready and settlement details. No published migration was changed.
+
+## Implemented in revision 0006
+
+Readiness requires `0006`. Workflows gain `use_inference` and nonnegative used and reserved token counters whose sum cannot exceed the workflow allowance. Existing rows retain zero usage. `inference_calls` records one row per attempt and try number, with at most two tries. A partial unique index protects the single active generation slot. `inference_cache` stores owner-scoped validated suggestions and indexed expirations. A downgrade refuses to discard active or historical inference work. See [accounting and cache semantics](INFERENCE.md).
 
 ## Proposed full schema
 

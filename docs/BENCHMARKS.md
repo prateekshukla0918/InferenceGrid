@@ -1,5 +1,20 @@
 # Benchmark protocol
 
+## Phase 5 · Ollama response cache
+
+The [reproduction steps](INFERENCE.md) run `scripts/inference_benchmark.py` against the bundled fixture. The raw measurements in `docs/measurements/phase5.json` came from runtime commit `31882c4` on an Apple M3 with 8 GiB RAM, macOS 27.2.1, Python 3.12.16 and Ollama 0.40.22. Ollama reported 456,361,245 bytes for the loaded Qwen2.5 0.5B Q4_K_M model via `/api/ps`. This figure excludes other processes and does not measure peak resident memory.
+
+After one excluded warmup, each pair used a fresh owner and two consecutive six-task reviews with a 300-second cache lifetime. Both Redis workers participated. PostgreSQL timestamps measure queue admission through workflow completion. Provider time sums the three adapter calls and post-call revision checks. Worker startup, account creation and draft creation are excluded.
+
+| Pair | Miss, ms | Hit, ms | Provider time on miss, ms |
+| --- | ---: | ---: | ---: |
+| 1 | 721.278 | 503.001 | 357 |
+| 2 | 771.092 | 575.057 | 365 |
+| 3 | 807.455 | 476.332 | 378 |
+| **Median** | **771.092** | **503.001** | **365** |
+
+The median workflow took **34.8% less time** on a hit. Each first review used 107 prompt and 42 generated tokens across three real calls. Each repeat had three cache hits and zero new tokens. Both paths produced the same verified declarations and unresolved claims. Scheduling, health checks, transactions and deterministic verification still run on a hit. Three ordered pairs with a warm model on one host cannot establish cold-start, tail latency or production throughput.
+
 ## Phase 4 · Independent worker processes
 
 On 30 December 2026 five alternating pairs ran from clean commit `8a45f7f053957f06a60fbdc7cec2987972b83845`. The raw file `docs/measurements/phase4.json` contains the hardware and lockfile fingerprint, task-by-task measurements, workflow IDs, loss event and medians. The host was an Apple M3 with eight cores and 8 GiB RAM running arm64 macOS 27.2.1, Python 3.12.16, PostgreSQL 17.12 and Redis 8.12.2 over private sockets. Other desktop activity and thermal conditions were uncontrolled.

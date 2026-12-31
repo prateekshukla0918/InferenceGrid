@@ -63,6 +63,45 @@ async def shutdown(process: asyncio.subprocess.Process) -> None:
             await process.wait()
 
 
+def worker_environment(cfg: Settings, url: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("IG_")}
+    env.update(
+        IG_ENV="test",
+        IG_WORKER_API=url,
+        IG_POOL_NAME=cfg.pool_name,
+        IG_REDIS_URL=cfg.broker(),
+        IG_WORKER_SECRET=cfg.credential(),
+        IG_EXECUTION_BACKEND="distributed",
+        IG_HEARTBEAT_SECONDS=str(cfg.heartbeat_seconds),
+        IG_STALE_SECONDS=str(cfg.stale_seconds),
+        IG_LEASE_SECONDS=str(cfg.lease_seconds),
+    )
+    return env
+
+
+async def spawn_worker(
+    cfg: Settings,
+    url: str,
+    processes: list[asyncio.subprocess.Process],
+    hold: str,
+    *,
+    standalone: bool = False,
+) -> Child:
+    env = worker_environment(cfg, url)
+    name = "probe-" + uuid4().hex[:10]
+    args = ["apps.worker.main", "--name", name] if standalone else ["apps.demos.probe", name, hold]
+    p = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", *args, env=env, stdout=asyncio.subprocess.PIPE
+    )
+    processes.append(p)
+    assert p.stdout
+    first = await asyncio.wait_for(p.stdout.readline(), 12)
+    assert first, "Worker failed to register"
+    event = json.loads(first)
+    assert event["event"] == "registered"
+    return Child(p, UUID(event["worker_id"]))
+
+
 class Lab:
     def __init__(self, backend: DistributedBackend, cfg: Settings, url: str):
         self.backend = backend
@@ -73,33 +112,7 @@ class Lab:
         self.runs: dict[UUID, UUID] = {}
 
     async def spawn(self, hold: str = "", *, standalone: bool = False) -> Child:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("IG_")}
-        cfg = self.cfg
-        env.update(
-            IG_ENV="test",
-            IG_WORKER_API=self.url,
-            IG_POOL_NAME=cfg.pool_name,
-            IG_REDIS_URL=cfg.broker(),
-            IG_WORKER_SECRET=cfg.credential(),
-            IG_EXECUTION_BACKEND="distributed",
-            IG_HEARTBEAT_SECONDS=str(cfg.heartbeat_seconds),
-            IG_STALE_SECONDS=str(cfg.stale_seconds),
-            IG_LEASE_SECONDS=str(cfg.lease_seconds),
-        )
-        name = "probe-" + uuid4().hex[:10]
-        args = (
-            ["apps.worker.main", "--name", name] if standalone else ["apps.demos.probe", name, hold]
-        )
-        p = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", *args, env=env, stdout=asyncio.subprocess.PIPE
-        )
-        self.processes.append(p)
-        assert p.stdout
-        first = await asyncio.wait_for(p.stdout.readline(), 12)
-        assert first, "Worker failed to register"
-        event = json.loads(first)
-        assert event["event"] == "registered"
-        return Child(p, UUID(event["worker_id"]))
+        return await spawn_worker(self.cfg, self.url, self.processes, hold, standalone=standalone)
 
     async def submit(self, *, expand: bool = False) -> UUID:
         workflow = await self.draft(expand=expand)

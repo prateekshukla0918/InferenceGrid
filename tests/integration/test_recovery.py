@@ -6,9 +6,11 @@ from inferencegrid.config import Settings
 from inferencegrid.distributed.backend import sweep
 from inferencegrid.distributed.protocol import Completion
 from inferencegrid.inference.provider import FixtureAdapter, InferenceRequest, InferenceResponse
+from inferencegrid.orchestration.demo import account, create, review
 from inferencegrid.orchestration.exchange import Ticket
-from inferencegrid.orchestration.execution import clock
+from inferencegrid.orchestration.execution import Execution, clock
 from inferencegrid.orchestration.retry import RetryPolicy
+from inferencegrid.orchestration.runner import Supervisor
 from inferencegrid.persistence.models import (
     DispatchOutbox,
     ExecutionAttempt,
@@ -17,7 +19,7 @@ from inferencegrid.persistence.models import (
     Workflow,
     WorkflowTask,
 )
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from apps.api.factory import create_app
 
@@ -99,8 +101,9 @@ async def test_final_disposition_and_authorization(settings: Settings, mode: str
         assert metrics["dead_letters"] >= 1 and metrics["failure_classes"]["transient"] >= 2
 
 
+@pytest.mark.parametrize("budget", [2144, 16384])
 async def test_restart_with_inflight_local_inference(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, budget: int
 ) -> None:
     entered = asyncio.Event()
     original = FixtureAdapter.generate
@@ -116,6 +119,7 @@ async def test_restart_with_inflight_local_inference(
     async with first.router.lifespan_context(first), client_for(first) as client:
         draft = await body(client)
         draft["limits"]["concurrency"] = 1
+        draft["limits"]["token_budget"] = budget
         path = await new(client, draft)
         wf = UUID(path.split("/")[-1])
         assert (await client.post(path + "/start", headers=headers())).status_code == 202
@@ -135,16 +139,21 @@ async def test_restart_with_inflight_local_inference(
         await done(second)
         sessions = second.state.resources.sessions
         records = await calls(sessions, wf)
-        assert len(records) == 4 and records[0].state == "REVOKED" and records[0].charged == 2144
+        assert records[0].state == "REVOKED" and records[0].charged == 2144
         async with sessions() as db:
             row = await db.get(Workflow, wf)
-            assert row and row.state == "COMPLETED" and row.context_revision == 6
+            assert row
             assert row.tokens_reserved == 0 and row.tokens_used == sum(c.charged for c in records)
             assert all(row.context[k] == v for k, v in before.context.items())
             saved = await db.get(WorkflowTask, planner.id)
             assert saved and saved.winner_id == planner.winner_id and saved.result == planner.result
             lost = await db.get(ExecutionAttempt, records[0].attempt_id)
             assert lost and lost.state == "LOST" and lost.error_code == "LOCAL_INTERRUPTION"
+            if budget == 2144:
+                assert row.state == "FAILED" and len(records) == 1 and row.context_revision == 1
+                assert lost.stop_reason == "TOKEN_BUDGET"
+            else:
+                assert row.state == "COMPLETED" and len(records) == 4 and row.context_revision == 6
 
 
 async def test_distributed_timer_and_lost_stream(settings: Settings) -> None:
@@ -198,3 +207,105 @@ async def test_distributed_timer_and_lost_stream(settings: Settings) -> None:
                     Completion(fence=work.fence, output=None)
                 )
             ).action == "defer"
+
+
+async def test_restart_honors_original_backoff_and_expanded_dependencies(
+    settings: Settings,
+) -> None:
+
+    waiting = asyncio.Event()
+
+    async def disconnect(ticket: Ticket) -> None:
+        if ticket.spec.depth and not waiting.is_set():
+            waiting.set()
+            raise ConnectionError
+
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        runner: Supervisor = app.state.resources.supervisor
+        runner.before = disconnect
+        owner, ids = await account(settings, runner.sessions)
+        wf = await create(settings, runner.sessions, owner, review(ids, slots=1, expand=True))
+        async with runner.sessions.begin() as db:
+            await Execution(db, owner, wf).admit(
+                uuid4().hex, '"1"', uuid4(), retry=RetryPolicy(max_delay_seconds=1)
+            )
+        runner.launch(owner, wf)
+        await asyncio.wait_for(waiting.wait(), 4)
+        async with asyncio.timeout(3):
+            while True:
+                async with runner.sessions() as db:
+                    task = await db.scalar(
+                        select(WorkflowTask).where(
+                            WorkflowTask.workflow_id == wf, WorkflowTask.state == "RETRY_WAIT"
+                        )
+                    )
+                    if task:
+                        assert task.retry_at
+                        break
+                await asyncio.sleep(0.01)
+    # A new configuration cannot resample an admitted timer or erase the pinned policy.
+    replacement = create_app(settings.model_copy(update={"retry": RetryPolicy(max_attempts=1)}))
+    async with replacement.router.lifespan_context(replacement):
+        await done(replacement)
+        async with replacement.state.resources.sessions() as db:
+            row = await db.get(Workflow, wf)
+            assert (
+                row
+                and row.state == "COMPLETED"
+                and row.generated_count == 3
+                and row.context_revision == 6
+            )
+            attempts = list(
+                await db.scalars(
+                    select(ExecutionAttempt)
+                    .where(ExecutionAttempt.task_id == task.id)
+                    .order_by(ExecutionAttempt.ordinal)
+                )
+            )
+            assert (
+                len(attempts) == 2
+                and attempts[1].started_at >= task.retry_at
+                and attempts[1].state == "SUCCEEDED"
+            )
+            expanded = list(
+                await db.scalars(
+                    select(ExecutionEvent).where(
+                        ExecutionEvent.workflow_id == wf, ExecutionEvent.kind == "graph.expanded"
+                    )
+                )
+            )
+            assert len(expanded) == 1
+
+
+async def test_missing_dispatch_and_dependency_counters_are_rebuilt(settings: Settings) -> None:
+    async with run(distributed(settings)) as r:
+        await sweep(r.cfg, r.sessions)
+        async with r.sessions.begin() as db:
+            await db.execute(delete(DispatchOutbox).where(DispatchOutbox.workflow_id == r.wf))
+            await db.execute(
+                update(WorkflowTask)
+                .where(WorkflowTask.workflow_id == r.wf, WorkflowTask.node_key == "verify")
+                .values(remaining=0)
+            )
+        await sweep(r.cfg, r.sessions, recovering=True)
+        await sweep(r.cfg, r.sessions, recovering=True)
+        async with r.sessions() as db:
+            offers = list(
+                await db.scalars(select(DispatchOutbox).where(DispatchOutbox.workflow_id == r.wf))
+            )
+            assert len(offers) == 1 and offers[0].generation == 1
+            join = await db.scalar(
+                select(WorkflowTask).where(
+                    WorkflowTask.workflow_id == r.wf, WorkflowTask.node_key == "verify"
+                )
+            )
+            assert join and join.state == "PENDING" and join.remaining == 3
+            events = await db.scalars(
+                select(ExecutionEvent)
+                .where(
+                    ExecutionEvent.workflow_id == r.wf, ExecutionEvent.kind == "workflow.recovered"
+                )
+                .order_by(ExecutionEvent.seq)
+            )
+            assert [e.data["repaired_dispatches"] for e in events] == [1, 0]

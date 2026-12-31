@@ -1,5 +1,26 @@
 # Autonomous Repository Intelligence
 
+## Phase 6 · Restart during a live attempt
+
+With the [test PostgreSQL and Redis services](../README.md) running and the test database migrated, run the following from the project root.
+
+```sh
+IG_ENV=test uv run --locked python -m apps.demos.restart
+```
+
+This opt-in check uses a fresh pool, a loopback API subprocess, an independent worker and the deterministic six-task review. It pauses the worker after its second claim while heartbeats continue. The harness kills only its own API child, starts a new API on the same port and waits for the same attempt to renew before releasing the worker. It checks the original planner result, winning attempt IDs, message count and final context revision. Synthetic rows remain in the test database.
+
+On 31 December 2026 the first API had one completed planner, one active analysis, two ready analyses and two pending tasks. The replacement observed one live attempt and one prior success. The worker renewed before the original lease expired. The planner and active attempt both retained their original IDs. The review completed with six attempts, six distinct winners, six context revisions and 26 protocol messages.
+
+| Observation | Elapsed time |
+| --- | ---: |
+| Restoring the workflow inside the startup transaction | 4.954 ms |
+| API kill to first successful readiness response | 477.834 ms |
+| API kill to observing the same lease renewed | 526.308 ms |
+| API kill to observing completion | 1,277.012 ms |
+
+The first value measures checkpoint reconciliation inside PostgreSQL-backed application code. The other values include process startup and polling. The raw observation in `docs/measurements/phase6.json` used a 200 ms heartbeat, seven-second stale threshold and nine-second lease. This single controlled interruption does not establish a recovery SLA. The [lifecycle](WORKFLOW_LIFECYCLE.md) describes longer outages and lease loss.
+
 ## Phase 4 · Real worker demonstrations
 
 After the [native setup](../README.md), start the private PostgreSQL cluster and test Redis, then run the following. No separate API process is required. The harness creates a fresh stream namespace and loopback listener per case. It uses synthetic test accounts, leaves database history intact and terminates only its own workers.

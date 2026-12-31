@@ -1,0 +1,22 @@
+{
+  "workflow": "8018136e-9a44-4d02-ab64-3e7227c3133b",
+  "original_api": 92503,
+  "replacement_api": 92510,
+  "active_attempt": "849e8097-c652-4001-bf02-5d9805b90eb7",
+  "planner_winner": "a90c3f57-a9ad-4782-9e51-8c4f478823e0",
+  "recovery": {
+    "active": 1,
+    "waiting": 0,
+    "preserved": 1,
+    "duration_ms": 4.954,
+    "context_revision": 1,
+    "repaired_dispatches": 0
+  },
+  "restart_to_ready_ms": 477.834,
+  "restart_to_renewal_observed_ms": 526.308,
+  "restart_to_completion_observed_ms": 1277.012,
+  "state": "COMPLETED",
+  "attempts": 6,
+  "winners": 6,
+  "context_revision": 6
+}

@@ -5,6 +5,7 @@
 Started at synchronized `8ccc147` with the repository-local Git identity intact.
 
 1. **Dashboard API** — Added owner-scoped totals, seven days of workflow starts, a count of reclaimed deliveries for operators, and a bounded WebSocket feed over the existing event history. Loopback integration tests exercise real connections, cursor replay, origin rejection, ownership, logout revocation and anonymous denial. All 42 unit and 120 integration tests, schema checks, static checks and the locked dependency audit passed. Next, connect the dashboard, workflow studio and execution monitor.
+2. **Interactive dashboard** — `74bb3dc` passed [hosted API verification](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52960938993). Added the React client, protected navigation, editable and live graphs, timeline, cancellation, model and worker views, retry history, dead letters and evidence reports. The locked install, lint, formatting, strict TypeScript, six focused tests, production build and production dependency audit passed locally. Chrome exercised the distributed Ollama workflow, a budget failure, session and role checks, reconnection and cancellation. Next, verify the combined CI run and publish startup and reproduction instructions.
 
 ## Phase 6 · Fault tolerance and workflow recovery
 

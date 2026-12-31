@@ -90,7 +90,7 @@ class OllamaAdapter:
             },
             timeout=request.timeout_seconds,
         )
-        if response.status_code in (429, 502, 503, 504):
+        if response.status_code in (408, 429, 500, 502, 503, 504):
             raise ProviderError("PROVIDER_UNAVAILABLE")
         data = Generated.model_validate_json(response.raise_for_status().content)
         if data.model != self.model.name or not data.done or data.done_reason != "stop":
@@ -112,9 +112,9 @@ async def infer(provider: Provider, request: InferenceRequest) -> InferenceRespo
             return InferenceResponse.model_validate(await provider.generate(request))
     except ProviderError:
         raise
-    except httpx.ConnectError:
-        raise ProviderError("PROVIDER_UNAVAILABLE") from None
     except (TimeoutError, httpx.TimeoutException):
         raise ProviderError("PROVIDER_TIMEOUT") from None
+    except httpx.TransportError:
+        raise ProviderError("PROVIDER_UNAVAILABLE") from None
     except Exception:
         raise ProviderError("PROVIDER_FAILURE") from None

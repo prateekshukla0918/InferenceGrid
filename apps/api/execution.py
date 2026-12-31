@@ -55,7 +55,7 @@ async def start(
     if await request.body():
         raise ServiceError(422, "INVALID_REQUEST", "Start takes no body.")
     row, created = await Execution(db, owner.id, workflow_id, services.pool).admit(
-        key, match, correlation_id.get(), services.settings.models
+        key, match, correlation_id.get(), services.settings.models, services.settings.retry
     )
     if created:
         db.info["execution"] = (owner.id, row.id, False)

@@ -8,11 +8,13 @@ from time import perf_counter
 from uuid import UUID
 
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from inferencegrid.agents.builtins import instantiate
 from inferencegrid.errors import ServiceError
 from inferencegrid.inference.engine import Engine
+from inferencegrid.persistence.models import WorkflowTask
 from inferencegrid.protocols.agents import Output
 
 from .exchange import Invocation, Ticket
@@ -20,6 +22,7 @@ from .execution import Execution, clock
 from .graph import Ready, ReadyQueue
 from .lifecycle import TERMINAL
 
+type Outcome = tuple[list[Ready], bool, datetime | None]
 type Hook = Callable[[Ticket], Awaitable[None]]
 
 
@@ -103,16 +106,33 @@ class Supervisor:
         async with self.sessions.begin() as db:
             store = Execution(db, owner, workflow)
             started = await store.begin()
-            if started is None:
+            row = await store.lock()
+            if row.state != "RUNNING" or not row.deadline:
                 return
-            concurrency, deadline = started
+            concurrency, deadline = row.limits["concurrency"], row.deadline
+            if started is None:
+                # Rebuild the volatile heap from durable unclaimed generations.
+                for node in await db.scalars(
+                    select(WorkflowTask).where(
+                        WorkflowTask.workflow_id == workflow, WorkflowTask.state == "READY"
+                    )
+                ):
+                    assert node.ready_at
+                    queue.push(Ready(-node.priority, node.ready_at, node.id, node.generation))
+            due = await store.promote(row, await clock(db))
             for item in store.ready:
                 queue.push(item)
         self.scheduling_seconds += perf_counter() - scheduling_start
-        running: set[asyncio.Task[tuple[list[Ready], bool]]] = set()
+        running: set[asyncio.Task[Outcome]] = set()
         try:
             async with asyncio.timeout((deadline - datetime.now(UTC)).total_seconds()):
-                while running or queue:
+                while running or queue or due:
+                    if due and due <= datetime.now(UTC):
+                        async with self.sessions.begin() as db:
+                            store = Execution(db, owner, workflow)
+                            due = await store.promote(await store.lock(), await clock(db))
+                            for item in store.ready:
+                                queue.push(item)
                     # Reserve a process slot before spawning. Serialize claims in heap
                     # order, release the slot even if cancelled before first execution.
                     while (
@@ -132,9 +152,19 @@ class Supervisor:
                         except BaseException:
                             self.capacity.release()
                             raise
-                    done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+                    timeout = max(0.0, (due - datetime.now(UTC)).total_seconds()) if due else None
+                    if not running:
+                        if timeout is None:
+                            return
+                        await asyncio.sleep(timeout)
+                        continue
+                    done, _ = await asyncio.wait(
+                        running, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+                    )
                     for job in done:
-                        released, finished = job.result()
+                        released, finished, pending = job.result()
+                        if pending and (not due or pending < due):
+                            due = pending
                         running.remove(job)
                         if finished:
                             return
@@ -145,7 +175,7 @@ class Supervisor:
                 job.cancel()
             await asyncio.gather(*running, return_exceptions=True)
 
-    async def execute(self, t: Ticket) -> tuple[list[Ready], bool]:
+    async def execute(self, t: Ticket) -> Outcome:
         inv: Invocation | None = None
         output: Output | None = None
         error = None
@@ -170,6 +200,8 @@ class Supervisor:
                     self.active -= 1
         except TimeoutError:
             error = "TASK_TIMEOUT"
+        except ConnectionError:
+            error = "NETWORK_FAILURE"
         except ValidationError:
             error = "INVALID_RESULT"
         except ServiceError as exc:
@@ -189,9 +221,12 @@ class Supervisor:
 
     async def commit(
         self, t: Ticket, inv: Invocation | None, output: Output | None, error: str | None
-    ) -> tuple[list[Ready], bool]:
+    ) -> Outcome:
         async with self.sessions.begin() as db:
             store = Execution(db, t.owner, t.workflow)
             await store.settle(t, inv, output, error)
-            state = (await store.space.workflow()).state
-            return store.ready, state in TERMINAL
+            row = await store.space.workflow()
+            due = (
+                await store.promote(row, await clock(db)) if row.counts.get("RETRY_WAIT") else None
+            )
+            return store.ready, row.state in TERMINAL, due

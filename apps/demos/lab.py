@@ -116,7 +116,7 @@ class Lab:
         owner = self.runs[workflow]
         async with self.sessions.begin() as db:
             await Execution(db, owner, workflow, self.cfg.pool).admit(
-                uuid4().hex, '"1"', uuid4(), self.cfg.models
+                uuid4().hex, '"1"', uuid4(), self.cfg.models, self.cfg.retry
             )
         self.backend.launch(owner, workflow)
 

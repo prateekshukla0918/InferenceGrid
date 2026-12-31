@@ -95,6 +95,7 @@ class Workflow(Timestamped, Base):
     context_revision: Mapped[int] = mapped_column(BigInteger, server_default="0")
     collaboration: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     dispatch_pool: Mapped[str | None] = mapped_column(Text)
+    retry_policy: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     use_inference: Mapped[bool] = mapped_column(server_default=text("false"))
     tokens_used: Mapped[int] = mapped_column(server_default="0")
     tokens_reserved: Mapped[int] = mapped_column(server_default="0")
@@ -189,7 +190,9 @@ class AgentMessage(Timestamped, Base):
             ["agent_definitions.owner_id", "agent_definitions.id"],
         ),
         UniqueConstraint("workflow_id", "message_id", name="uq_workflow_message"),
-        UniqueConstraint("workflow_id", "task_id", "message_type", name="uq_interaction_step"),
+        UniqueConstraint(
+            "workflow_id", "task_id", "generation", "message_type", name="uq_interaction_step"
+        ),
         UniqueConstraint("workflow_id", "seq", name="uq_message_sequence"),
         ForeignKeyConstraint(
             ["workflow_id", "causation_id"],
@@ -206,6 +209,7 @@ class AgentMessage(Timestamped, Base):
     task_id: Mapped[UUID]
     sender_agent_id: Mapped[UUID]
     recipient_agent_id: Mapped[UUID]
+    generation: Mapped[int] = mapped_column(server_default="0")
     message_type: Mapped[str] = mapped_column(Text)
     protocol_version: Mapped[str] = mapped_column(Text)
     seq: Mapped[int] = mapped_column(BigInteger)
@@ -229,7 +233,7 @@ class WorkflowTask(Base):
         UniqueConstraint("workflow_id", "node_key", name="uq_task_key"),
         UniqueConstraint("workflow_id", "id", name="uq_task_workflow"),
         CheckConstraint(
-            "state IN ('PENDING','READY','RUNNING','SUCCEEDED','FAILED','SKIPPED','CANCELLED') AND priority BETWEEN 0 AND 100 AND depth BETWEEN 0 AND 3 AND remaining BETWEEN 0 AND 31 AND generation >= 0 AND revision>0",
+            "state IN ('PENDING','READY','RUNNING','RETRY_WAIT','SUCCEEDED','FAILED','SKIPPED','CANCELLED') AND priority BETWEEN 0 AND 100 AND depth BETWEEN 0 AND 3 AND remaining BETWEEN 0 AND 31 AND generation >= 0 AND revision>0",
             name="ck_task_bounds",
         ),
         CheckConstraint(
@@ -244,6 +248,7 @@ class WorkflowTask(Base):
             deferrable=True,
             initially="DEFERRED",
         ),
+        CheckConstraint("(state='RETRY_WAIT') = (retry_at IS NOT NULL)", name="ck_retry_schedule"),
         Index("ix_task_state", "workflow_id", "state"),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -261,6 +266,7 @@ class WorkflowTask(Base):
     ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     winner_id: Mapped[UUID | None]
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     result_digest: Mapped[str | None] = mapped_column(Text)
@@ -320,6 +326,8 @@ class ExecutionAttempt(Base):
     renewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     base_revision: Mapped[int | None]
+    failure_class: Mapped[str | None] = mapped_column(Text)
+    stop_reason: Mapped[str | None] = mapped_column(Text)
     ordinal: Mapped[int]
     generation: Mapped[int]
     state: Mapped[str] = mapped_column(Text)

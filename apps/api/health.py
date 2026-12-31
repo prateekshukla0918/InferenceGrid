@@ -23,7 +23,7 @@ async def ready(services: Services) -> dict[str, str]:
         async with asyncio.timeout(services.settings.readiness_seconds):
             async with services.sessions() as session:
                 revision = await session.scalar(text("SELECT version_num FROM alembic_version"))
-                if revision != "0006":
+                if revision != "0007":
                     raise ServiceError(503, "SCHEMA_UNAVAILABLE", "Schema not ready.")
     except (TimeoutError, SQLAlchemyError, OSError):
         raise ServiceError(503, "DATABASE_UNAVAILABLE", "Database unavailable.") from None

@@ -1,5 +1,11 @@
 # InferenceGrid progress
 
+## Phase 6 · Fault tolerance and workflow recovery
+
+Started at synchronized `cc1b722` after checking the [Phase 5 hosted run](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/52887287930) and rerunning all 148 baseline tests. The repository-local Git identity is unchanged.
+
+1. **Durable retries** — Added migration `0007`, an admission-time retry policy, per-generation agent receipts, persistent schedules and classified attempt outcomes. The local heap and distributed sweep both promote due tasks through the existing READY transition. The first 26 focused tests passed, including two worker dispatches for one retried task, single join release and conservative inference accounting. Next, restore active checkpoints on startup and expose terminal failures.
+
 ## Phase 5 · Intelligent inference
 
 Started from synchronized `c1c9ce1`. All 134 existing tests passed before edits. Git identity is unchanged.

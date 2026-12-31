@@ -4,7 +4,7 @@ import asyncio
 import logging
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from inferencegrid.config import ClusterSettings
 from inferencegrid.orchestration.execution import Execution, clock
@@ -51,6 +51,7 @@ async def sweep(cfg: ClusterSettings, sessions: Sessions) -> None:
             elif row.state == "CANCELLING" or (row.deadline and now >= row.deadline):
                 await store.stop(row, now, "DEADLINE_EXCEEDED")
             elif row.state == "RUNNING":
+                await store.promote(row, now)
                 expired = await db.execute(
                     select(Task, Attempt)
                     .join(Attempt, Task.id == Attempt.task_id)
@@ -69,7 +70,12 @@ async def sweep(cfg: ClusterSettings, sessions: Sessions) -> None:
                     if now >= attempt.deadline:
                         await store.fail(row, node, attempt, now, "TIMED_OUT", "TASK_TIMEOUT")
                         continue
-                    reissue = node.generation <= cfg.reassignments
+                    losses = await db.scalar(
+                        select(func.count())
+                        .select_from(Attempt)
+                        .where(Attempt.task_id == node.id, Attempt.state == "LOST")
+                    )
+                    reissue = (losses or 0) < cfg.reassignments
                     store.event(
                         row,
                         "lease.expired",
@@ -78,16 +84,17 @@ async def sweep(cfg: ClusterSettings, sessions: Sessions) -> None:
                         worker_id=str(attempt.worker_id),
                         dispatch_id=str(attempt.dispatch_id),
                         generation=node.generation,
-                        reassigned=reissue,
+                        reassigned=reissue
+                        and node.generation < row.retry_policy.get("max_attempts", 3),
                     )
-                    if reissue:
-                        await store.close(row, attempt, "LOST", now, "LEASE_EXPIRED")
-                        # Immediate reissue. RETRY_WAIT is an event within this
-                        # transaction, never a persisted retry timer.
-                        store.change(row, node, "RETRY_WAIT", now, "LEASE_EXPIRED", attempt.id)
-                        store.change(row, node, "READY", now)
-                    else:
-                        await store.fail(row, node, attempt, now, "LOST", "LEASE_EXHAUSTED")
+                    await store.fail(
+                        row,
+                        node,
+                        attempt,
+                        now,
+                        "LOST",
+                        "LEASE_EXPIRED" if reissue else "LEASE_EXHAUSTED",
+                    )
 
 
 class DistributedBackend:

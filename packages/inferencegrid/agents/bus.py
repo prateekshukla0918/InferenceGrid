@@ -328,6 +328,7 @@ class LocalBus:
             raise deny()
         row = await space.workflow(lock=True)
         grant = space.grant(row)
+        generation = 0
         if row.start_key:
             # An admitted run has a separate host-only authority. Legacy direct submissions
             # cannot write into it, even with a previously valid participant UUID.
@@ -351,6 +352,7 @@ class LocalBus:
                 or isinstance(message.payload, Needs | Delegation)
             ):
                 raise deny()
+            generation = attempt.generation
             if isinstance(message.payload, Assignment):
                 parents = tuple(
                     await space.db.scalars(
@@ -396,7 +398,13 @@ class LocalBus:
             raise ServiceError(409, "DEADLINE_EXCEEDED", "Invalid delivery window.")
         if len(rows) >= grant.limits.max_messages:
             raise ServiceError(409, "MESSAGE_LIMIT", "Message allowance exhausted.")
-        history = [Envelope.model_validate(item, from_attributes=True) for item in rows]
+        # A retried assignment starts a fresh chain. Retain every receipt
+        # for audit and quota, but never accept a previous attempt's cause.
+        history = [
+            Envelope.model_validate(item, from_attributes=True)
+            for item in rows
+            if item.task_id != message.task_id or item.generation == generation
+        ]
         if (
             isinstance(message.payload, ContextUpdate)
             and message.payload.base_revision != row.context_revision
@@ -411,6 +419,7 @@ class LocalBus:
             insert(AgentMessage)
             .values(
                 **values,
+                generation=generation,
                 payload=message.payload.model_dump(mode="json"),
                 seq=seq,
                 owner_id=space.owner,

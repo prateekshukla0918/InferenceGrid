@@ -129,6 +129,7 @@ class WorkerProcess:
             if work.fence.attempt_id not in reply.authorized:
                 return
             await self.checkpoint("executing")
+            failure = None
             try:
                 answer = (
                     Suggestion.model_validate_json(await self.post("infer", work.fence))
@@ -136,10 +137,15 @@ class WorkerProcess:
                     else None
                 )
                 output = await instantiate(work.agent, answer).receive(work.task, work)
+            except (ConnectionError, httpx.TransportError):
+                failure = "NETWORK_FAILURE"
+                output = None
             except Exception:
                 output = None
             decision = Decision.model_validate_json(
-                await self.post("finish", Completion(fence=work.fence, output=output))
+                await self.post(
+                    "finish", Completion(fence=work.fence, output=output, failure=failure)
+                )
             )
             if decision.action == "ack":
                 self.active.pop(work.fence.attempt_id, None)

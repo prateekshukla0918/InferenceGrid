@@ -11,6 +11,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 from inferencegrid.inference.catalog import Model, Policy
+from inferencegrid.orchestration.retry import RetryPolicy
 
 
 class ClusterSettings(BaseSettings):
@@ -78,6 +79,7 @@ class ClusterSettings(BaseSettings):
 
 
 class Settings(ClusterSettings):
+    retry: RetryPolicy = RetryPolicy()
     models: tuple[Model, ...] = Field(default=(), max_length=12)
     ollama_port: int = Field(default=11434, ge=1, le=65535)
     inference_policy: Policy = "latency"

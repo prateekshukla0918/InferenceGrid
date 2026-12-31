@@ -250,7 +250,7 @@ class Control:
                 if row.use_inference
                 else None
             )
-            await store.settle(t, None, None, code or "AGENT_FAILURE")
+            await store.settle(t, None, None, code or body.failure or "AGENT_FAILURE")
         else:
             try:
                 # No worker has write access to the bus. Replay protocol steps

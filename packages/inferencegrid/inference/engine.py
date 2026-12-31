@@ -200,7 +200,11 @@ class Engine:
                         await self.authority(db, t)
                         return cached
             if model is None:
-                call.error_code = "NO_ELIGIBLE_MODEL"
+                call.error_code = (
+                    "PROVIDER_UNAVAILABLE"
+                    if "unavailable" in reasons.values()
+                    else "NO_ELIGIBLE_MODEL"
+                )
             elif await db.scalar(select(Call.id).where(Call.state == "RESERVED")):
                 call.error_code = "INFERENCE_BUSY"
             elif not admit(row, call, model.context + MAX_OUTPUT):

@@ -72,3 +72,4 @@ class Decision(Contract):
 class Completion(Contract):
     fence: Fence
     output: Output | None
+    failure: Literal["NETWORK_FAILURE"] | None = None

@@ -40,6 +40,7 @@ from .contracts import Draft, Graph, Limits
 from .exchange import Exchange, Invocation, Ticket
 from .graph import Ready
 from .lifecycle import ATTEMPT_EDGES, TASK_EDGES, TERMINAL, WORKFLOW_EDGES, check, require_draft
+from .retry import RetryPolicy, classify
 
 
 async def clock(db: AsyncSession) -> datetime:
@@ -139,6 +140,8 @@ class Execution:
         row.counts = counts
         node.state = state
         node.revision += 1
+        if state != "RETRY_WAIT":
+            node.retry_at = None
         if state == "READY":
             if node.remaining or row.state != "RUNNING":
                 raise conflict()
@@ -162,6 +165,8 @@ class Execution:
             self.ready.append(Ready(-node.priority, now, node.id, node.generation))
         elif state == "RUNNING":
             node.started_at = now
+        elif state == "RETRY_WAIT":
+            node.error_code = error
         else:
             node.finished_at = now
             node.error_code = error
@@ -183,7 +188,12 @@ class Execution:
         )
 
     async def admit(
-        self, key: str, etag: str, trace: UUID, models: tuple[Model, ...] = ()
+        self,
+        key: str,
+        etag: str,
+        trace: UUID,
+        models: tuple[Model, ...] = (),
+        retry: RetryPolicy | None = None,
     ) -> tuple[Workflow, bool]:
         row = await self.lock()
         digest = hashlib.sha256(etag.encode()).hexdigest()
@@ -208,6 +218,7 @@ class Execution:
             )
         )
         compiled = await compile_draft(self.space.registry, draft, models)
+        row.retry_policy = (retry or RetryPolicy()).model_dump()
         row.use_inference = any(m.enabled and m.provider == row.provider_mode for m in models)
         # Serialize admission of different workflows for the four-run local ceiling.
         await self.db.execute(select(func.pg_advisory_xact_lock(192318074)))
@@ -267,6 +278,28 @@ class Execution:
             self.change(row, node, "READY", now)
         return Limits.model_validate(row.limits).concurrency, row.deadline
 
+    async def promote(self, row: Workflow, now: datetime) -> datetime | None:
+        """Called with the workflow locked. READY creates the usual outbox entry."""
+        if (
+            not row.counts.get("RETRY_WAIT")
+            or row.state != "RUNNING"
+            or not row.deadline
+            or now >= row.deadline
+        ):
+            return None
+        waiting = await self.db.scalars(
+            select(NodeRow)
+            .where(NodeRow.workflow_id == row.id, NodeRow.state == "RETRY_WAIT")
+            .order_by(NodeRow.retry_at, NodeRow.id)
+            .with_for_update()
+        )
+        for node in waiting:
+            assert node.retry_at
+            if node.retry_at > now:
+                return node.retry_at
+            self.change(row, node, "READY", now)
+        return None
+
     async def claim(self, item: Ready, lease: Lease | None = None) -> Ticket:
         if bool(self.pool) != bool(lease):
             raise conflict()
@@ -295,6 +328,21 @@ class Execution:
         )
         if not node:
             raise conflict()
+        if item.generation > 1:
+            previous_end = await self.db.scalar(
+                select(Attempt.finished_at).where(
+                    Attempt.task_id == node.id, Attempt.generation == item.generation - 1
+                )
+            )
+            if not previous_end:
+                raise conflict()
+            self.event(
+                row,
+                "retry.started",
+                task_id=str(node.id),
+                generation=item.generation,
+                wait_ms=round((now - previous_end).total_seconds() * 1000, 3),
+            )
         spec = Spec.model_validate(node.spec)
         deadline = min(row.deadline, now + timedelta(seconds=spec.timeout))
         t = Ticket(
@@ -485,6 +533,8 @@ class Execution:
         check(ATTEMPT_EDGES, attempt.state, state)
         attempt.state = state
         attempt.error_code = error
+        if error:
+            attempt.failure_class = "termination" if state == "CANCELLED" else classify(error)
         attempt.revision += 1
         attempt.finished_at = now
 
@@ -497,7 +547,9 @@ class Execution:
                 .where(DispatchOutbox.workflow_id == row.id, DispatchOutbox.closed_at.is_(None))
                 .values(closed_at=now)
             )
-        states = ("PENDING", "READY") if waiting_only else ("PENDING", "READY", "RUNNING")
+        states: tuple[str, ...] = ("PENDING", "READY", "RETRY_WAIT")
+        if not waiting_only:
+            states = (*states, "RUNNING")
         nodes = await self.db.scalars(
             select(NodeRow)
             .where(NodeRow.workflow_id == row.id, NodeRow.state.in_(states))
@@ -599,6 +651,39 @@ class Execution:
         self, row: Workflow, node: NodeRow, attempt: Attempt, now: datetime, state: str, error: str
     ) -> None:
         await self.close(row, attempt, state, now, error)
+        assert row.deadline
+        policy = RetryPolicy.model_validate(row.retry_policy)
+        due, reason = policy.schedule(
+            error,
+            attempt.ordinal,
+            now,
+            row.deadline,
+            budget_exhausted=row.use_inference
+            and node.spec["role"] == Role.ANALYSIS
+            and row.tokens_used >= row.limits["token_budget"],
+        )
+        facts = dict(
+            task_id=str(node.id),
+            attempt_id=str(attempt.id),
+            generation=node.generation,
+            failure_class=attempt.failure_class,
+            error_code=error,
+        )
+        if due is not None:
+            node.retry_at = due
+            self.change(row, node, "RETRY_WAIT", now, error, attempt.id)
+            self.event(
+                row,
+                "retry.scheduled",
+                **facts,
+                due_at=due.isoformat(),
+                delay_ms=round((due - now).total_seconds() * 1000, 3),
+            )
+            if due <= now:
+                self.change(row, node, "READY", now)
+            return
+        attempt.stop_reason = reason
+        self.event(row, "task.dead_lettered", **facts, reason=reason)
         self.change(row, node, "FAILED", now, error, attempt.id)
         await self.skip(row, node, now)
         if row.failure_policy == "fail_fast":
@@ -607,7 +692,7 @@ class Execution:
             self.finish(row, now)
 
     def finish(self, row: Workflow, now: datetime) -> None:
-        if not any(row.counts.get(k) for k in ("PENDING", "READY", "RUNNING")):
+        if not any(row.counts.get(k) for k in ("PENDING", "READY", "RUNNING", "RETRY_WAIT")):
             if row.counts.get("FAILED"):
                 self.transition(row, "FAILED", now, "TASK_FAILED")
             else:

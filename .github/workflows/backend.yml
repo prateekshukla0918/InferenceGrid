@@ -59,6 +59,14 @@ jobs:
           uv run --locked ruff format --check .
           uv run --locked mypy
           uv run --locked python scripts/check_docs.py
+      - name: Check Linux service definitions
+        run: |
+          sh -n infra/backup.sh
+          mkdir "$RUNNER_TEMP/ig-units"
+          for unit in infra/systemd/*; do
+            sed -e "s|/opt/inferencegrid/.venv/bin/python|$PWD/.venv/bin/python|g" -e 's|/usr/bin/redis-server|/usr/bin/true|g' "$unit" > "$RUNNER_TEMP/ig-units/$(basename "$unit")"
+          done
+          systemd-analyze verify --man=no "$RUNNER_TEMP"/ig-units/*
       - name: Unit tests
         run: uv run --locked pytest -q tests/unit
       - name: Check migrations on a disposable PostgreSQL service

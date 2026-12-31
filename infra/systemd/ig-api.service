@@ -1,0 +1,24 @@
+[Unit]
+Description=InferenceGrid control plane
+Wants=postgresql.service ig-redis.service ollama.service
+After=postgresql.service ig-redis.service ollama.service
+
+[Service]
+User=igapi
+WorkingDirectory=/opt/inferencegrid
+EnvironmentFile=/etc/inferencegrid/cluster.env
+SupplementaryGroups=igqueue
+Restart=always
+RestartSec=5s
+TimeoutStopSec=45s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+EnvironmentFile=/etc/inferencegrid/api.env
+ExecStart=/opt/inferencegrid/.venv/bin/python -m apps.api.main
+ExecStartPost=/usr/bin/curl --fail --silent --show-error --retry 8 --retry-connrefused --retry-delay 2 --max-time 4 http://127.0.0.1:8000/api/v1/health/ready
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up InferenceGrid PostgreSQL
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=igapi
+ExecStart=/bin/sh /opt/inferencegrid/infra/backup.sh
+ProtectSystem=strict
+ReadWritePaths=/var/backups/inferencegrid
+NoNewPrivileges=yes

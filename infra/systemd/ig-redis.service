@@ -1,0 +1,21 @@
+[Unit]
+Description=InferenceGrid socket-only Redis
+
+[Service]
+User=igredis
+Group=igqueue
+RuntimeDirectory=ig-redis
+RuntimeDirectoryMode=0750
+StateDirectory=ig-redis
+StateDirectoryMode=0700
+ExecStart=/usr/bin/redis-server /etc/inferencegrid/redis.conf
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

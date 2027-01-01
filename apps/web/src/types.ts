@@ -27,7 +27,7 @@ export type Graph = { nodes: Spec[]; edges: Edge[] }
 export type Draft = {
   name: string
   graph: Graph
-  provider_mode: 'test' | 'ollama'
+  provider_mode: 'test' | 'ollama' | 'groq'
   failure_policy: 'fail_fast' | 'continue_independent'
   limits: { timeout_seconds: number; concurrency: number; token_budget: number }
 }
@@ -179,7 +179,7 @@ export type Queue = {
   duplicates: number
 }
 export type Overview = {
-  backend: 'local' | 'distributed'
+  backend: 'local' | 'distributed' | 'serverless'
   workflows: Record<string, number>
   tasks: Record<string, number>
   calls: number

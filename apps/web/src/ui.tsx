@@ -88,8 +88,8 @@ export function Logo() {
 export function Mode({ mode }: { mode: string }) {
   return (
     <span className="mode">
-      <span className={'pip ' + (mode === 'ollama' ? 'violet' : 'muted')} />
-      {mode === 'ollama' ? 'Ollama' : 'Deterministic test'}
+      <span className={'pip ' + (mode !== 'test' ? 'violet' : 'muted')} />
+      {mode === 'groq' ? 'Groq · GPT-OSS 20B' : mode === 'ollama' ? 'Ollama' : 'Deterministic test'}
     </span>
   )
 }

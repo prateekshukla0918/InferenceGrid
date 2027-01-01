@@ -95,10 +95,25 @@ async def compile_draft(
     registry: Registry, draft: Draft, models: tuple[Model, ...] = ()
 ) -> Compiled:
     layout = topology(draft.graph)
-    if draft.provider_mode == "ollama" and not any(
-        m.enabled and m.provider == "ollama" for m in models
+    if any(m.provider == "groq" for m in models) and (
+        draft.provider_mode != "groq"
+        or draft.limits.timeout_seconds > 60
+        or draft.limits.concurrency != 1
+        or draft.limits.token_budget > 7200
+        or draft.failure_policy != "fail_fast"
+        or len(draft.graph.nodes) > 6
+        or sum(n.capability.startswith(("analysis.", "repository.")) for n in draft.graph.nodes) > 3
+        or any(n.input.get("expand") for n in draft.graph.nodes)
     ):
-        raise ServiceError(422, "UNSUPPORTED_PROVIDER", "Register an approved local model first.")
+        raise ServiceError(
+            422,
+            "HOSTED_LIMIT",
+            "Use Groq, fail fast, ≤6 fixed tasks, ≤3 analyses, concurrency 1, ≤60 seconds and ≤7200 tokens.",
+        )
+    if draft.provider_mode != "test" and not any(
+        m.enabled and m.provider == draft.provider_mode for m in models
+    ):
+        raise ServiceError(422, "UNSUPPORTED_PROVIDER", "Register an approved model first.")
     source = snapshot(await asyncio.to_thread(read_fixture))
     nodes = {n.key: n for n in draft.graph.nodes}
     specs: dict[str, Spec] = {}
@@ -208,11 +223,11 @@ async def compile_draft(
     if sum(s.role == Role.SYNTHESIS for s in specs.values()) > 1:
         raise ServiceError(422, "MULTIPLE_REPORTS", "Choose one final synthesis.")
     if (
-        draft.provider_mode == "ollama"
+        draft.provider_mode != "test"
         and not proposed
         and not any(s.role == Role.ANALYSIS for s in specs.values())
     ):
-        raise ServiceError(422, "NO_INFERENCE_TASK", "Ollama requires an analysis task.")
+        raise ServiceError(422, "NO_INFERENCE_TASK", "Inference requires an analysis task.")
     return Compiled(
         layout, specs, source, frozenset(members), planner or next(iter(specs.values())).agent
     )

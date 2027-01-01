@@ -207,11 +207,13 @@ export function Home({ operator }: { operator: boolean }) {
                   ' queued · ' +
                   q.available_slots +
                   (q.available_slots === 1 ? ' free slot' : ' free slots')
-              : !operator
-                ? 'Operator access required'
-                : data.backend === 'local'
-                  ? 'Local execution'
-                  : 'Checking fleet…'
+              : data.backend === 'serverless'
+                ? 'Serverless execution'
+                : !operator
+                  ? 'Operator access required'
+                  : data.backend === 'local'
+                    ? 'Local execution'
+                    : 'Checking fleet…'
           }
           href="#/workers"
         />
@@ -392,9 +394,7 @@ export function Fleet({ operator }: { operator: boolean }) {
       {!operator ? (
         <Restricted />
       ) : data.value === null ? (
-        <Empty>
-          Local execution is enabled. Worker and queue metrics require the distributed backend.
-        </Empty>
+        <Empty>Worker and queue metrics require the distributed backend.</Empty>
       ) : !q ? (
         <Loading error={data.error} retry={data.refresh} />
       ) : (
@@ -623,7 +623,7 @@ export function Models({ operator }: { operator: boolean }) {
                         <td>
                           <strong>{m.model || 'No eligible model'}</strong>
                           <small className="muted">
-                            {m.mode === 'test' ? 'Simulated' : 'Ollama'} ·{' '}
+                            {m.mode === 'test' ? 'Simulated' : m.mode === 'groq' ? 'Groq' : 'Ollama'} ·{' '}
                             {m.version?.slice(0, 10) || 'Unrouted'}
                           </small>
                         </td>

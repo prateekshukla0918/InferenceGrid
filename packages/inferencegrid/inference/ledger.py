@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from inferencegrid.persistence.models import InferenceCall, Workflow
 
-from .provider import MAX_OUTPUT, InferenceResponse
+from .provider import GROQ_OUTPUT, MAX_OUTPUT, InferenceResponse
 
 
 def admit(row: Workflow, call: InferenceCall, amount: int) -> bool:
@@ -40,7 +40,9 @@ def reconcile(
         prompt = response.input_tokens
         generated = response.output_tokens
         if prompt is not None and generated is not None:
-            if prompt + generated > call.reserved or generated > MAX_OUTPUT:
+            if prompt + generated > call.reserved or generated > (
+                GROQ_OUTPUT if call.mode == "groq" else MAX_OUTPUT
+            ):
                 error = "USAGE_OVERRUN"
             else:
                 call.input_tokens = prompt

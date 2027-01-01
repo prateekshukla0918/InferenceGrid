@@ -7,6 +7,7 @@ from fastapi import Depends, Request
 from inferencegrid.authentication import Authentication
 from inferencegrid.config import Settings
 from inferencegrid.inference.engine import Engine
+from inferencegrid.orchestration.runner import Supervisor
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .throttle import Throttle
@@ -47,7 +48,12 @@ async def session(services: Services) -> AsyncIterator[AsyncSession]:
     # commit must never wake a coordinator or revoke an existing task's slot.
     if command:
         owner, workflow, cancel = command
-        services.supervisor.launch(owner, workflow, cancel=cancel)
+        if services.settings.execution_backend == "serverless":
+            # Function-scoped dependency teardown completes before sending HTTP.
+            assert isinstance(services.supervisor, Supervisor)
+            await services.supervisor.launch(owner, workflow)
+        else:
+            services.supervisor.launch(owner, workflow, cancel=cancel)
 
 
 # Finish commit (or rollback) before the response is sent, including on constraint failures.

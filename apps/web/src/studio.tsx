@@ -1,3 +1,4 @@
+import { hosted } from './hosted'
 import { useState, useEffect, useRef } from 'react'
 import { Check, FileCode2, Play, Plus, Save, Settings2, Trash2, X } from 'lucide-react'
 import { allPages, describe, Failure, keyed, request } from './api'
@@ -417,6 +418,13 @@ function Editor({ initial }: { initial: Awaited<ReturnType<typeof load>> }) {
             ) : (
               <>
                 <PanelTitle name="Run settings" />
+                {hosted && (
+                  <p>
+                    Serverless · Up to 6 fixed tasks and 3 analyses. Groq receives fixture excerpts and
+                    your analysis hypothesis. Use public data only. Keep the monitor open during
+                    execution.
+                  </p>
+                )}
                 <div className="fields">
                   <Field name="Inference provider">
                     <select
@@ -425,8 +433,14 @@ function Editor({ initial }: { initial: Awaited<ReturnType<typeof load>> }) {
                         edit({ provider_mode: e.target.value as Draft['provider_mode'] })
                       }
                     >
-                      <option value="test">Deterministic test</option>
-                      <option value="ollama">Ollama · local model</option>
+                      {hosted ? (
+                        <option value="groq">Groq · GPT-OSS 20B</option>
+                      ) : (
+                        <>
+                          <option value="test">Deterministic test</option>
+                          <option value="ollama">Ollama · local model</option>
+                        </>
+                      )}
                     </select>
                   </Field>
                   <Field name="On task failure">
@@ -437,15 +451,23 @@ function Editor({ initial }: { initial: Awaited<ReturnType<typeof load>> }) {
                       }
                     >
                       <option value="fail_fast">Fail fast</option>
-                      <option value="continue_independent">Continue independent tasks</option>
+                      {!hosted && (
+                        <option value="continue_independent">Continue independent tasks</option>
+                      )}
                     </select>
                   </Field>
                   {(['concurrency', 'timeout_seconds', 'token_budget'] as const).map((key, i) => (
                     <Field
                       name={
-                        ['Concurrency (1–4)', 'Workflow timeout (1–600 s)', 'Token budget (1–16,384)'][
-                          i
-                        ]
+                        hosted
+                          ? ['Concurrency (1)', 'Workflow timeout (1–60 s)', 'Token budget (1–7,200)'][
+                              i
+                            ]
+                          : [
+                              'Concurrency (1–4)',
+                              'Workflow timeout (1–600 s)',
+                              'Token budget (1–16,384)',
+                            ][i]
                       }
                       key={key}
                     >
@@ -453,7 +475,7 @@ function Editor({ initial }: { initial: Awaited<ReturnType<typeof load>> }) {
                         type="number"
                         value={limits[key]}
                         min={1}
-                        max={[4, 600, 16384][i]}
+                        max={hosted ? [1, 60, 7200][i] : [4, 600, 16384][i]}
                         onChange={(e) => edit({ limits: { ...limits, [key]: Number(e.target.value) } })}
                       />
                     </Field>

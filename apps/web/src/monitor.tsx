@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { hosted } from './hosted'
+import { useState, useEffect } from 'react'
 import {
   Activity,
   ArrowRight,
@@ -110,7 +111,9 @@ function Inspector({
   const worker = (a: Attempt) =>
     a.worker_id
       ? workers.find((w) => w.id === a.worker_id)?.name || a.worker_id.slice(0, 8)
-      : 'Local supervisor'
+      : hosted
+        ? 'Vercel Function'
+        : 'Local supervisor'
   return (
     <aside className="panel inspector">
       <PanelTitle name="Task inspector">
@@ -300,7 +303,8 @@ function Calls({ items, tasks }: { items: Call[]; tasks: Task[] }) {
             <div>
               <strong>{title(tasks.find((t) => t.id === c.task_id)?.node_key || c.capability)}</strong>
               <small className="muted">
-                {c.model || 'Unrouted'} · {c.mode === 'test' ? 'Simulated' : 'Ollama'}
+                {c.model || 'Unrouted'} ·{' '}
+                {c.mode === 'test' ? 'Simulated' : c.mode === 'groq' ? 'Groq' : 'Ollama'}
               </small>
             </div>
             <Status state={c.state} />
@@ -497,6 +501,21 @@ export default function Monitor({ id, operator }: { id: string; operator: boolea
     return { row, tasks: tasks.items, calls }
   })
   const live = useLive(path, data.refresh)
+  const { refresh } = data
+  const phase = data.value?.row.state
+  const deadline = data.value?.row.deadline
+  useEffect(() => {
+    if (!hosted || !deadline || (phase !== 'QUEUED' && phase !== 'RUNNING')) return
+    // The server atomically claims queued work. A late call only closes expired attempts.
+    const drive = () => {
+      void request(path + '/execute', 'POST')
+        .then(refresh)
+        .catch((e) => warn(describe(e)))
+    }
+    if (phase === 'QUEUED') drive()
+    const timer = window.setTimeout(drive, Math.max(1000, Date.parse(deadline) - Date.now() + 1500))
+    return () => clearTimeout(timer)
+  }, [phase, deadline, path, refresh])
   const fleet = useData(operator ? 'names' : null, async () =>
     (await request<{ backend: string }>('/overview')).backend === 'distributed'
       ? request<Worker[]>('/workers')

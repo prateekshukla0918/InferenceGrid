@@ -61,7 +61,7 @@ class Workflow(Timestamped, Base):
         Index("ix_run_deadline", "state", "deadline"),
         CheckConstraint("length(btrim(name)) BETWEEN 1 AND 100", name="ck_draft_name"),
         CheckConstraint("revision > 0 AND event_seq > 0", name="ck_draft_revision"),
-        CheckConstraint("provider_mode IN ('test','ollama')", name="ck_draft_mode"),
+        CheckConstraint("provider_mode IN ('test','ollama','groq')", name="ck_draft_mode"),
         CheckConstraint(
             "failure_policy IN ('fail_fast','continue_independent')", name="ck_draft_policy"
         ),

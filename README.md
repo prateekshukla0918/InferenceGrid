@@ -4,7 +4,7 @@ InferenceGrid runs multi-agent workflows across independent workers and shows ho
 
 The bundled repository review illustrates a useful distinction. A model can suggest a performance test. Only a matching source declaration can establish that the fixture uses PostgreSQL 17. The report keeps the suggestion unresolved.
 
-**Try it locally** using the instructions below. Public hosting is pending. The [single-host guide](infra/README.md) covers HTTPS, private services and revocable reviewer accounts. [Verification record](PROGRESS.md) · [GitHub Actions](https://github.com/prateekshukla0918/InferenceGrid/actions)
+**Try it locally** using the instructions below. The [Vercel Hobby guide](infra/VERCEL.md) describes the separate serverless mode with Neon and Groq. Public hosting and live Groq verification are pending. The [single-host guide](infra/README.md) covers HTTPS, private services and revocable reviewer accounts. [Verification record](PROGRESS.md) · [GitHub Actions](https://github.com/prateekshukla0918/InferenceGrid/actions)
 
 ![The live execution monitor shows a completed planner, a running analyst and two ready branches alongside the worker inspector and event timeline.](docs/screenshots/live.png)
 

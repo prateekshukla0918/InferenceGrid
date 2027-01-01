@@ -1,3 +1,4 @@
+import { hosted } from './hosted.ts'
 import type { Agent, Draft, Graph, Edge, Role, Spec } from './types.ts'
 
 export const roles: Record<Role, { name: string; skill: string }> = {
@@ -38,9 +39,11 @@ export function registration(r: Role) {
 export const blank = (): Draft => ({
   name: 'Untitled workflow',
   graph: { nodes: [], edges: [] },
-  limits: { timeout_seconds: 600, concurrency: 3, token_budget: 16384 },
+  limits: hosted
+    ? { timeout_seconds: 60, concurrency: 1, token_budget: 7200 }
+    : { timeout_seconds: 600, concurrency: 3, token_budget: 16384 },
   failure_policy: 'fail_fast',
-  provider_mode: 'test',
+  provider_mode: hosted ? 'groq' : 'test',
 })
 export function spec(agent: Agent, key: string, topic = 'architecture'): Spec {
   const r = agent.role

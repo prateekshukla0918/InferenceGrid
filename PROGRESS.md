@@ -1,5 +1,13 @@
 # InferenceGrid progress
 
+## Serverless adaptation · Cloud verification pending
+
+The [hosted deployment guide](infra/VERCEL.md) describes the Vercel Function, Neon Free configuration, Groq adapter and limits. The distributed path remains available. Apply migration `0008` before starting either backend. Hosted runs use one request, a PostgreSQL claim, bounded event polling and the existing agent and evidence pipeline.
+
+Local verification passed 170 Python tests and six frontend tests, Alembic upgrade and schema comparison on the isolated test database, Ruff, mypy, frontend lint and formatting, both dashboard builds and documentation checks. Chrome completed the six-task hosted template with four event polls and zero WebSockets on loopback. Groq responses were mocked. Tests covered competing function instances, cancellation during inference, quota rejection and durable reports.
+
+No Vercel, Neon or Groq account was connected. No deployment or paid resource was created. Next, confirm free accounts, migrate a dedicated Neon database, configure production secrets and verify a real hosted run and its usage before sharing access.
+
 ## Phase 9 · Local release finalized, public hosting pending
 
 Started at synchronized `3f6831e`. No account, domain, billable resource or public endpoint was created. The [single-host release guide](infra/README.md) covers production templates, a zero-cost candidate, the proxy, reviewer access, migration and rollback. The [README](README.md) includes the real Phase 7 dashboard screenshots, architecture and startup commands. The [interview guide](docs/INTERVIEW_GUIDE.md) includes a walkthrough and three résumé bullets.

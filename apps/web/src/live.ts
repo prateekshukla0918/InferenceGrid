@@ -1,3 +1,4 @@
+import { hosted } from './hosted'
 import { useState, useEffect } from 'react'
 import { base, expire, request, Failure } from './api'
 import { append, retryDelay } from './events'
@@ -17,6 +18,7 @@ export function useLive(path: string, refresh: () => void) {
       poll: number,
       update: number,
       polling = false
+    const until = Date.now() + 80000
     const cursor = () => history.at(-1)?.seq || 0
     function apply(page: EventBatch) {
       if (closed) return
@@ -46,7 +48,11 @@ export function useLive(path: string, refresh: () => void) {
     async function catchUp() {
       if (closed || polling || socket?.readyState === WebSocket.OPEN) return
       polling = true
-      let delay = 5000
+      if (hosted && Date.now() >= until) {
+        status('Polling paused')
+        return
+      }
+      let delay = hosted ? 2000 : 5000
       try {
         let page: EventBatch
         do {
@@ -66,6 +72,10 @@ export function useLive(path: string, refresh: () => void) {
           return
         }
         status('Disconnected')
+        if (hosted) {
+          closed = true
+          return
+        }
         if (e instanceof Failure && e.status === 429) delay = 60000
       } finally {
         polling = false
@@ -121,7 +131,8 @@ export function useLive(path: string, refresh: () => void) {
         retry()
       }
     }
-    connect()
+    if (hosted) void catchUp()
+    else connect()
     return () => {
       closed = true
       clearTimeout(reconnect)

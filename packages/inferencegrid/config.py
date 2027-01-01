@@ -24,7 +24,7 @@ class ClusterSettings(BaseSettings):
         env_prefix="IG_", extra="ignore", hide_input_in_errors=True, frozen=True
     )
     env: Literal["development", "test", "production"] = "development"
-    execution_backend: Literal["local", "distributed"] = "local"
+    execution_backend: Literal["local", "distributed", "serverless"] = "local"
     redis_url: SecretStr | None = None
     pool_name: str = Field(default="default", pattern=r"^[a-z0-9_-]{1,40}$")
     worker_secret: SecretStr | None = None
@@ -90,6 +90,7 @@ class ClusterSettings(BaseSettings):
 class Settings(ClusterSettings):
     retry: RetryPolicy = RetryPolicy()
     models: tuple[Model, ...] = Field(default=(), max_length=12)
+    groq_key: SecretStr | None = None
     ollama_port: int = Field(default=11434, ge=1, le=65535)
     inference_policy: Policy = "latency"
     inference_memory_mib: int = Field(default=2048, ge=1, le=65536)
@@ -108,6 +109,17 @@ class Settings(ClusterSettings):
 
     @model_validator(mode="after")
     def check_settings(self) -> Self:
+        if self.execution_backend == "serverless":
+            if self.env == "development" or self.models or self.allow_registration:
+                raise ValueError(
+                    "Hosted mode requires production, closed registration and built-in catalog"
+                )
+            if not self.groq_key or not self.groq_key.get_secret_value().strip():
+                raise ValueError("Hosted mode requires a Groq Free key")
+            if self.env == "production" and os.environ.get("IG_CONFIRM_FREE_ONLY") != "yes":
+                raise ValueError("Verify all three free plans before enabling hosted execution")
+        elif any(m.provider == "groq" for m in self.models):
+            raise ValueError("Remote inference requires serverless mode")
         if len({m.name for m in self.models}) != len(self.models):
             raise ValueError("Model tags must be unique")
         try:

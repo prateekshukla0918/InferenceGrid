@@ -1,4 +1,5 @@
 import { useState, useEffect, lazy, Suspense, type FormEvent } from 'react'
+import { hosted } from './hosted'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowRight,
@@ -30,7 +31,7 @@ const nav = [
   { key: 'studio', text: 'Workflow Studio', icon: GitFork },
   { key: 'workers', text: 'Workers & queue', icon: Server },
   { key: 'inference', text: 'Inference', icon: Cpu },
-]
+].filter((item) => !hosted || item.key !== 'workers')
 function Auth({ login, expired }: { login: (s: Session) => void; expired: boolean }) {
   const [creating, toggle] = useState(false),
     [busy, run] = useState(false),
@@ -101,9 +102,7 @@ function Auth({ login, expired }: { login: (s: Session) => void; expired: boolea
             <br />
             to verified result.
           </h1>
-          <p>
-            Plan agent work, follow distributed execution and inspect the evidence behind each finding.
-          </p>
+          <p>Plan agent work, follow workflow progress and inspect the evidence behind each finding.</p>
         </div>
       </div>
       <form onSubmit={submit} className="auth">
@@ -138,20 +137,24 @@ function Auth({ login, expired }: { login: (s: Session) => void; expired: boolea
           {busy ? 'Please wait…' : creating ? 'Create account' : 'Sign in'}
           <ArrowRight />
         </button>
-        <div className="muted text-center">
-          {creating ? 'Already registered?' : 'New to InferenceGrid?'}{' '}
-          <button
-            type="button"
-            className="plain mint"
-            disabled={busy}
-            onClick={() => {
-              toggle(!creating)
-              setError('')
-            }}
-          >
-            {creating ? 'Sign in' : 'Create account'}
-          </button>
-        </div>
+        {hosted ? (
+          <p>Invite-only serverless workspace · Groq inference</p>
+        ) : (
+          <div className="muted text-center">
+            {creating ? 'Already registered?' : 'New to InferenceGrid?'}{' '}
+            <button
+              type="button"
+              className="plain mint"
+              disabled={busy}
+              onClick={() => {
+                toggle(!creating)
+                setError('')
+              }}
+            >
+              {creating ? 'Sign in' : 'Create account'}
+            </button>
+          </div>
+        )}
       </form>
     </main>
   )

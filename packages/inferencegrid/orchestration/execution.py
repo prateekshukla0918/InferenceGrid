@@ -225,12 +225,57 @@ class Execution:
         row.use_inference = any(m.enabled and m.provider == row.provider_mode for m in models)
         # Serialize admission of different workflows for the four-run local ceiling.
         await self.db.execute(select(func.pg_advisory_xact_lock(192318074)))
+        now = await clock(self.db)
+        hosted = row.provider_mode == "groq"
+        if hosted:
+            # The advisory lock serializes admission across cold starts and owners.
+            for expired in await self.db.scalars(
+                select(Workflow)
+                .where(
+                    Workflow.provider_mode == "groq",
+                    Workflow.state.in_(("QUEUED", "RUNNING", "CANCELLING")),
+                    Workflow.deadline <= now,
+                )
+                .with_for_update()
+            ):
+                await Execution(self.db, expired.owner_id, expired.id).stop(
+                    expired, now, "DEADLINE_EXCEEDED"
+                )
+            await self.db.flush()
+            recent = (
+                await self.db.scalars(
+                    select(Workflow.queued_at)
+                    .where(
+                        Workflow.provider_mode == "groq",
+                        Workflow.queued_at > now - timedelta(days=1),
+                    )
+                    .order_by(Workflow.queued_at.desc())
+                    .limit(10)
+                )
+            ).all()
+            blocked = await self.db.scalar(
+                select(InferenceCall.id)
+                .where(
+                    InferenceCall.mode == "groq",
+                    InferenceCall.error_code.in_(("PROVIDER_QUOTA", "USAGE_OVERRUN")),
+                    InferenceCall.created_at > now - timedelta(days=1),
+                )
+                .limit(1)
+            )
+            if blocked or len(recent) >= 10:
+                raise ServiceError(
+                    429, "HOSTED_QUOTA", "Hosted execution paused for quota protection."
+                )
+            if recent and recent[0] and recent[0] > now - timedelta(seconds=120):
+                raise ServiceError(
+                    429, "HOSTED_INTERVAL", "Allow two minutes between hosted starts."
+                )
         active = await self.db.scalar(
             select(func.count())
             .select_from(Workflow)
             .where(Workflow.state.in_(("QUEUED", "RUNNING", "CANCELLING")))
         )
-        if active is not None and active >= 4:
+        if active is not None and active >= (1 if hosted else 4):
             raise ServiceError(429, "RUN_CAPACITY", "Execution capacity reached.")
         now = await clock(self.db)
         row.dispatch_pool = self.pool

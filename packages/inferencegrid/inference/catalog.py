@@ -13,7 +13,7 @@ type Policy = Literal["latency", "cost"]
 
 class Model(Contract):
     name: str = Field(pattern=r"^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+$", max_length=100)
-    provider: Literal["test", "ollama"]
+    provider: Literal["test", "ollama", "groq"]
     version: str = Field(pattern=r"^[a-zA-Z0-9_.-]{1,80}$")
     capabilities: tuple[Capability, ...] = Field(min_length=1, max_length=2)
     context: int = Field(default=2048, ge=512, le=8192)
@@ -33,6 +33,17 @@ class Model(Contract):
         return self
 
 
+GROQ_MODEL = Model(
+    name="groq:gpt-oss-20b",
+    provider="groq",
+    version="gpt-oss-20b",
+    capabilities=("extract", "recommend"),
+    context=1536,
+    memory_mib=1,
+    latency_ms=0,
+)
+
+
 async def health(models: tuple[Model, ...], client: httpx.AsyncClient) -> dict[str, str]:
     installed: dict[str, str] = {}
     reachable = True
@@ -50,6 +61,8 @@ async def health(models: tuple[Model, ...], client: httpx.AsyncClient) -> dict[s
     for m in models:
         if not m.enabled:
             status = "disabled"
+        elif m.provider == "groq":
+            status = "configured"
         elif m.provider == "test":
             status = "healthy"
         elif not reachable:
@@ -82,7 +95,9 @@ def route(
             continue
         if m.version == excluded:
             reason = "already_tried"
-        elif not m.enabled or statuses.get(m.name) != "healthy":
+        elif not m.enabled or statuses.get(m.name) != (
+            "configured" if mode == "groq" else "healthy"
+        ):
             reason = statuses.get(m.name, "unknown") if m.enabled else "disabled"
         elif capability not in m.capabilities:
             reason = "capability"

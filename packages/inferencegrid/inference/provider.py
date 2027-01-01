@@ -2,13 +2,14 @@ import asyncio
 from typing import Literal, Protocol
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt
 
 from inferencegrid.agents.catalog import Contract
 
 from .catalog import Capability, Model
 
 MAX_OUTPUT = 96
+GROQ_OUTPUT = 768
 OPTIONS = {"temperature": 0, "seed": 7, "num_predict": MAX_OUTPUT}
 
 
@@ -24,7 +25,7 @@ class InferenceRequest(Contract):
 
 class InferenceResponse(Contract):
     provider: str
-    mode: Literal["deterministic-test", "ollama"]
+    mode: Literal["deterministic-test", "ollama", "groq"]
     input_tokens: StrictInt | None = Field(default=None, ge=0)
     output_tokens: StrictInt | None = Field(default=None, ge=0)
     text: str = Field(max_length=4096)
@@ -118,3 +119,56 @@ async def infer(provider: Provider, request: InferenceRequest) -> InferenceRespo
         raise ProviderError("PROVIDER_UNAVAILABLE") from None
     except Exception:
         raise ProviderError("PROVIDER_FAILURE") from None
+
+
+class GroqAdapter:
+    capabilities = frozenset({"extract", "recommend"})
+    model = "openai/gpt-oss-20b"
+
+    def __init__(self, key: SecretStr, client: httpx.AsyncClient):
+        self.key, self.client = key, client
+
+    async def generate(self, request: InferenceRequest) -> InferenceResponse:
+        instruction = request.text.removeprefix("<|im_start|>user\n").removesuffix(
+            "<|im_end|>\n<|im_start|>assistant\n"
+        )
+        if len(instruction.encode()) > 1024:
+            raise ProviderError("INPUT_LIMIT")
+        response = await self.client.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": "Bearer " + self.key.get_secret_value()},
+            json={
+                "model": self.model,
+                "messages": [{"role": "user", "content": instruction}],
+                "reasoning_effort": "low",
+                "temperature": 0,
+                "max_completion_tokens": GROQ_OUTPUT,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "suggestion",
+                        "strict": True,
+                        "schema": {
+                            "type": "object",
+                            "properties": {"value": {"type": "string"}},
+                            "required": ["value"],
+                            "additionalProperties": False,
+                        },
+                    },
+                },
+            },
+            timeout=request.timeout_seconds,
+        )
+        if response.status_code in (402, 429):
+            raise ProviderError("PROVIDER_QUOTA")
+        data = response.raise_for_status().json()
+        choice = data["choices"][0]
+        if data["model"] != self.model or choice["finish_reason"] != "stop":
+            raise ProviderError("INVALID_RESPONSE")
+        return InferenceResponse(
+            provider=self.model,
+            mode="groq",
+            text=choice["message"]["content"],
+            input_tokens=data["usage"]["prompt_tokens"],
+            output_tokens=data["usage"]["completion_tokens"],
+        )

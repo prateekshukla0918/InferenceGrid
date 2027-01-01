@@ -20,7 +20,7 @@ class StrictModel(BaseModel):
 
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 Name = Annotated[str, StringConstraints(min_length=1, max_length=100, pattern=r"^[^\x00-\x1F]+$")]
-Mode = Literal["test", "ollama"]
+Mode = Literal["test", "ollama", "groq"]
 Policy = Literal["fail_fast", "continue_independent"]
 
 

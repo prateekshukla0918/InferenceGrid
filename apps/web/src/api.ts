@@ -37,7 +37,7 @@ export async function request<T>(
       credentials: 'same-origin',
       headers: options,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(path.endsWith('/execute') ? 90000 : 12000),
     })
   } catch {
     throw new Failure(0, 'UNREACHABLE', 'Cannot reach the API. Check the connection and try again.')

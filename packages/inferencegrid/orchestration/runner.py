@@ -150,7 +150,9 @@ class Supervisor:
             finally:
                 self.signals.pop(workflow, None)
                 self.jobs.pop(workflow, None)
-                if disconnected:
+                if disconnected and not (
+                    self.inference and self.inference.cfg.execution_backend == "serverless"
+                ):
                     self.request_recovery()
 
     async def drive(self, owner: UUID, workflow: UUID) -> None:

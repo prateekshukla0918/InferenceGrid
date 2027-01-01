@@ -8,7 +8,7 @@ from inferencegrid.errors import ServiceError
 from inferencegrid.observability.logging import correlation_id
 from inferencegrid.orchestration.admission import Spec, compile_draft
 from inferencegrid.orchestration.contracts import Draft, Limits
-from inferencegrid.orchestration.execution import Execution
+from inferencegrid.orchestration.execution import Execution, clock
 from inferencegrid.orchestration.lifecycle import TERMINAL, AttemptState, TaskState, WorkflowState
 from inferencegrid.persistence.models import (
     ExecutionAttempt,
@@ -58,11 +58,30 @@ async def start(
     row, created = await Execution(db, owner.id, workflow_id, services.pool).admit(
         key, match, correlation_id.get(), services.settings.models, services.settings.retry
     )
-    if created:
+    if created and services.settings.execution_backend != "serverless":
         db.info["execution"] = (owner.id, row.id, False)
-    else:
+    elif not created:
         response.status_code = 200
     return detail(row, response)
+
+
+hosted = APIRouter(prefix="/workflows", tags=["hosted execution"])
+
+
+@hosted.post("/{workflow_id}/execute")
+async def execute(workflow_id: UUID, owner: Owner, db: Database) -> dict[str, bool]:
+    # Only the transaction moving QUEUED to RUNNING may drive this graph.
+    store = Execution(db, owner.id, workflow_id)
+    row = await store.lock()
+    if row.provider_mode != "groq" or row.state == "CREATED":
+        raise ServiceError(409, "NOT_ADMITTED", "Start a hosted workflow first.")
+    now = await clock(db)
+    if row.deadline and now >= row.deadline:
+        await store.stop(row, now, "DEADLINE_EXCEEDED")
+    elif await store.begin():
+        db.info["execution"] = (owner.id, workflow_id, False)
+        return {"claimed": True}
+    return {"claimed": False}
 
 
 @router.post("/{workflow_id}/cancel", status_code=202, responses={200: {"model": Detail}})
@@ -77,7 +96,10 @@ async def cancel(
     if await request.body():
         raise ServiceError(422, "INVALID_REQUEST", "Cancellation takes no body.")
     row = await Execution(db, owner.id, workflow_id, services.pool).cancel(correlation_id.get())
-    if row.state == "CANCELLING":
+    if row.state == "CANCELLING" and services.settings.execution_backend == "serverless":
+        await Execution(db, owner.id, workflow_id).stop(row, await clock(db), "OWNER_CANCELLED")
+        response.status_code = 200
+    elif row.state == "CANCELLING":
         db.info["execution"] = (owner.id, row.id, True)
     else:
         response.status_code = 200

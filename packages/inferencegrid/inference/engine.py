@@ -27,8 +27,10 @@ from .analysis import DEFAULT_CLAIM, cache_key, fingerprint, project, render, va
 from .catalog import Model, health, route
 from .ledger import admit, reconcile
 from .provider import (
+    GROQ_OUTPUT,
     MAX_OUTPUT,
     FixtureAdapter,
+    GroqAdapter,
     InferenceRequest,
     OllamaAdapter,
     ProviderError,
@@ -207,7 +209,9 @@ class Engine:
                 )
             elif await db.scalar(select(Call.id).where(Call.state == "RESERVED")):
                 call.error_code = "INFERENCE_BUSY"
-            elif not admit(row, call, model.context + MAX_OUTPUT):
+            elif not admit(
+                row, call, model.context + (GROQ_OUTPUT if model.provider == "groq" else MAX_OUTPUT)
+            ):
                 # Reserve the whole provider window plus the hard output
                 # limit. No dependence on a guessed characters/token ratio.
                 call.error_code = "TOKEN_BUDGET"
@@ -229,7 +233,14 @@ class Engine:
         req: InferenceRequest,
         key: str | None,
     ) -> tuple[Suggestion | None, str | None]:
-        adapter = FixtureAdapter() if model.provider == "test" else OllamaAdapter(model, self.http)
+        adapter: GroqAdapter | FixtureAdapter | OllamaAdapter
+        if model.provider == "groq":
+            assert self.cfg.groq_key
+            adapter = GroqAdapter(self.cfg.groq_key, self.http)
+        elif model.provider == "test":
+            adapter = FixtureAdapter()
+        else:
+            adapter = OllamaAdapter(model, self.http)
         started = perf_counter()
         answer = None
         response = None

@@ -55,3 +55,7 @@ benchmark-runs/
 .idea/
 .vscode/
 *.swp
+
+# Vercel project metadata and generated hosted dashboard
+/.vercel/
+/public/

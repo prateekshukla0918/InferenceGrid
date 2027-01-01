@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
+import { hosted } from './hosted'
 import { describe, Failure } from './api'
 
 export function useData<T>(key: string | null, load: () => Promise<T>, interval = 0) {
@@ -23,7 +24,7 @@ export function useData<T>(key: string | null, load: () => Promise<T>, interval 
           set((old) => ({ key, value: old?.key === key ? old.value : undefined, error: describe(e) }))
         if (e instanceof Failure && e.status === 429) delay = 60000
       }
-      if (active && interval) timer = window.setTimeout(tick, delay)
+      if (!hosted && active && interval) timer = window.setTimeout(tick, delay)
     }
     void tick()
     return () => {

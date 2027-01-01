@@ -59,3 +59,4 @@ benchmark-runs/
 # Vercel project metadata and generated hosted dashboard
 /.vercel/
 /public/
+/hosted_dist/

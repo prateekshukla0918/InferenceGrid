@@ -251,6 +251,7 @@ source = { editable = "." }
 dependencies = [
     { name = "alembic" },
     { name = "argon2-cffi" },
+    { name = "certifi" },
     { name = "email-validator" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -276,6 +277,7 @@ dev = [
 requires-dist = [
     { name = "alembic", specifier = ">=1.15,<2" },
     { name = "argon2-cffi", specifier = ">=25.1,<26" },
+    { name = "certifi" },
     { name = "email-validator", specifier = ">=2.2,<3" },
     { name = "fastapi", specifier = ">=0.121,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },

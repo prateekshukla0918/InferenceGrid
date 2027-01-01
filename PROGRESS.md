@@ -1,14 +1,18 @@
 # InferenceGrid progress
 
-## Serverless adaptation · Cloud verification pending
+## Serverless deployment · Live verification passed
+
+[Public dashboard](https://inferencegrid.vercel.app) · Invite-only access. The [initial implementation](https://github.com/prateekshukla0918/InferenceGrid/commit/e40d12b) passed [both CI jobs](https://github.com/prateekshukla0918/InferenceGrid/actions/runs/53095115188). The production release includes `8fa3058`, which fixed dashboard routing and supplied a CA bundle for verified TLS. Vercel Hobby uses a dedicated Neon Free project with PostgreSQL 17. The empty database reached Alembic revision `0008` with no schema drift. Production variables are marked sensitive. Deployment was through the Vercel CLI. Git pushes alone do not update production.
+
+- **Public checks** — The dashboard HTML, hosted JavaScript, liveness and readiness returned 200. Anonymous session access returned 401. The API rejected a bad CSRF token with 403 and a 7,201-token validation request with 422. Owner login issued a Secure, HttpOnly, SameSite Strict cookie.
+- **Live workflow** — One repository review completed six tasks in 2.404 seconds of server-side execution. Authenticated polling saw event cursors 3, 23 and 49. Three uncached Groq GPT-OSS 20B calls reported 394 input and 135 output tokens. Zero tokens remained reserved. The verifier confirmed ledger-reader and PostgreSQL 17 from fixture lines. The performance guarantee and the model’s proposed measurement remained unresolved.
+- **Persistence and limits** — A fresh login returned an identical report. An independent read-only Neon query confirmed the result and exactly one admitted workflow. No provider quota was deliberately exhausted. The rolling cap, single-run limit, fail-fast policy and event polling are documented in the hosted guide. A terminated function can leave unfinished work until the next expiry check. Local workers retain their own recovery path.
 
 The [hosted deployment guide](infra/VERCEL.md) describes the Vercel Function, Neon Free configuration, Groq adapter and limits. The distributed path remains available. Apply migration `0008` before starting either backend. Hosted runs use one request, a PostgreSQL claim, bounded event polling and the existing agent and evidence pipeline.
 
 Local verification passed 170 Python tests and six frontend tests, Alembic upgrade and schema comparison on the isolated test database, Ruff, mypy, frontend lint and formatting, both dashboard builds and documentation checks. Chrome completed the six-task hosted template with four event polls and zero WebSockets on loopback. Groq responses were mocked. Tests covered competing function instances, cancellation during inference, quota rejection and durable reports.
 
-No Vercel, Neon or Groq account was connected. No deployment or paid resource was created. Next, confirm free accounts, migrate a dedicated Neon database, configure production secrets and verify a real hosted run and its usage before sharing access.
-
-## Phase 9 · Local release finalized, public hosting pending
+## Phase 9 · Local release before cloud deployment
 
 Started at synchronized `3f6831e`. No account, domain, billable resource or public endpoint was created. The [single-host release guide](infra/README.md) covers production templates, a zero-cost candidate, the proxy, reviewer access, migration and rollback. The [README](README.md) includes the real Phase 7 dashboard screenshots, architecture and startup commands. The [interview guide](docs/INTERVIEW_GUIDE.md) includes a walkthrough and three résumé bullets.
 
